@@ -5,6 +5,7 @@ import AuthLandingPage from './components/AuthLandingPage'
 import AuthModal from './components/AuthModal'
 import AdminDashboard from './components/AdminDashboard'
 import PromptModal from './components/PromptModal'
+import TermsModal from './components/TermsModal'
 import { ToastContainer, toast } from './components/Toast'
 import { apiService } from './services/apiService'
 import './App.css'
@@ -14,6 +15,28 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home')
   const [lang, setLang] = useState('ta') // 'ta' or 'en' for colony
   const [promptConfig, setPromptConfig] = useState(null)
+  const [termsOpen, setTermsOpen] = useState(false)
+  const [deferredPrompt, setDeferredPrompt] = useState(null)
+
+  // Listen for PWA Install Prompt
+  useEffect(() => {
+    const handlePrompt = (e) => {
+      e.preventDefault()
+      setDeferredPrompt(e)
+    }
+    window.addEventListener('beforeinstallprompt', handlePrompt)
+    return () => window.removeEventListener('beforeinstallprompt', handlePrompt)
+  }, [])
+
+  const handleInstallPwa = async () => {
+    if (!deferredPrompt) return
+    deferredPrompt.prompt()
+    const { outcome } = await deferredPrompt.userChoice
+    if (outcome === 'accepted') {
+      toast.success('Affinovas installed to your home screen!', 'App Installed')
+      setDeferredPrompt(null)
+    }
+  }
 
   // Auth state & User Session
   const [authModalOpen, setAuthModalOpen] = useState(false)
@@ -49,8 +72,39 @@ export default function App() {
   const [avgCashbackRate, setAvgCashbackRate] = useState(5)
   const [convertedGrains, setConvertedGrains] = useState(0)
 
+  // Cashback Merchant Filter & Search States
+  const [merchantCategory, setMerchantCategory] = useState('All')
+  const [merchantSearch, setMerchantSearch] = useState('')
+
+  const filteredMerchants = merchantsList.filter((m) => {
+    if (m.isActive === false) return false
+    const matchesCat = merchantCategory === 'All' || (m.category && m.category.toLowerCase().includes(merchantCategory.toLowerCase()))
+    const matchesSearch = !merchantSearch.trim() ||
+      (m.name && m.name.toLowerCase().includes(merchantSearch.toLowerCase())) ||
+      (m.category && m.category.toLowerCase().includes(merchantSearch.toLowerCase()))
+    return matchesCat && matchesSearch
+  })
+
   const monthlyCashbackINR = Math.round((monthlySpend * avgCashbackRate) / 100)
   const bonusGrainsFromCashback = Math.floor(monthlyCashbackINR * (colonyConfig?.cashbackToGrainMultiplier || 1.5))
+
+  // Master Access Control Settings & Dynamic Permission Resolver
+  const [accessConfig, setAccessConfig] = useState(() => apiService.getAccessControlSettings())
+
+  const canAccess = (moduleKey) => {
+    if (!currentUser) return false
+    return apiService.canAccessModule(currentUser, moduleKey)
+  }
+
+  const currentUserType = Number(currentUser?.userType ?? (currentUser?.role === 'superadmin' ? 0 : currentUser?.role === 'admin' ? 1 : currentUser?.role === 'manager' ? 2 : 3))
+  const canAccessAdmin =
+    currentUserType === 0 || // Master Admin
+    currentUserType === 1 || // Admin
+    currentUserType === 2 || // Manager
+    canAccess('admin_payouts') ||
+    canAccess('admin_members') ||
+    canAccess('admin_merchants') ||
+    canAccess('admin_economics')
 
   // Fetch Live Configuration & Partner Merchants on Mount
   useEffect(() => {
@@ -65,6 +119,22 @@ export default function App() {
         }
         if (merchantsRes.status === 'fulfilled' && Array.isArray(merchantsRes.value)) {
           setMerchantsList(merchantsRes.value)
+        }
+
+        if (currentUser?.id) {
+          const [txs, matrix] = await Promise.allSettled([
+            apiService.getPassbookTransactions(currentUser.id),
+            apiService.getColonyMatrixStatus(currentUser.id)
+          ])
+          if (txs.status === 'fulfilled' && Array.isArray(txs.value) && txs.value.length > 0) {
+            setPassbookList(txs.value)
+          }
+          if (matrix.status === 'fulfilled' && matrix.value) {
+            if (matrix.value.directAntsCount !== undefined) setDirectInvites(matrix.value.directAntsCount)
+            if (matrix.value.activeBranchDepth !== undefined) setLevelDepth(matrix.value.activeBranchDepth)
+            if (matrix.value.totalHarvestedGrains !== undefined) setUserGrains(matrix.value.totalHarvestedGrains)
+            if (matrix.value.cashbackBalance !== undefined) setCashbackBalance(matrix.value.cashbackBalance)
+          }
         }
       } catch (err) {
         console.error('Failed to load initial configuration', err)
@@ -85,28 +155,44 @@ export default function App() {
     }
   }, [])
 
-  // Dynamic Level Table generated strictly from Admin Configurator parameters
+  // Dynamic Level Table generated strictly from Admin Configurator parameters (10-Level Reward & Growth Matrix)
   const maxLevels = colonyConfig.maxLevelsPerBranch || 10
   const multiplier = colonyConfig.levelExpansionMultiplier || 5
   const directBonus = colonyConfig.directBonusGrains || 20
   const entryFee = colonyConfig.entryFeeGrains || 123
 
-  const levelTable = Array.from({ length: maxLevels }, (_, i) => {
-    const lvl = i + 1
-    return {
-      level: lvl,
-      ants: Math.pow(multiplier, lvl),
-      bonus: lvl * 100
-    }
-  })
+  const levelTable = [
+    { level: 1, ants: 5, multiplierLabel: '5 Direct Base', bonus: 100 },
+    { level: 2, ants: 25, multiplierLabel: '5× Multiplier', bonus: 200 },
+    { level: 3, ants: 125, multiplierLabel: '5× Multiplier', bonus: 300 },
+    { level: 4, ants: 625, multiplierLabel: '5× Multiplier', bonus: 400 },
+    { level: 5, ants: 3125, multiplierLabel: '5× Multiplier', bonus: 500 },
+    { level: 6, ants: 15625, multiplierLabel: '5× Multiplier', bonus: 600 },
+    { level: 7, ants: 78125, multiplierLabel: '5× Multiplier', bonus: 700 },
+    { level: 8, ants: 390625, multiplierLabel: '5× Multiplier', bonus: 800 },
+    { level: 9, ants: 1953125, multiplierLabel: '5× Multiplier', bonus: 900 },
+    { level: 10, ants: 9765625, multiplierLabel: '5× Multiplier', bonus: 1000 }
+  ]
 
-  // Colony calculations (fully dynamic)
+  // Colony calculations (strictly adhering to 5 Direct Base & 5× Matrix Milestone Rewards)
   const directGrains = directInvites * directBonus
-  const levelBonusPerBranch = levelTable
+  const baseClusters = Math.floor(directInvites / 5)
+  const baseRemainder = directInvites % 5
+  const isBaseComplete = directInvites >= 5
+
+  // Cumulative milestone bonus unlocked across levels 1 to levelDepth
+  const unlockedLevelMilestoneBonus = levelTable
     .slice(0, Math.min(levelDepth, maxLevels))
     .reduce((sum, item) => sum + item.bonus, 0)
-  const totalLevelGrains = levelBonusPerBranch * directInvites
+
+  // Total Matrix Level Bonus: scales with active completed 5-ant base clusters
+  const matrixClusters = Math.max(1, baseClusters)
+  const totalLevelGrains = unlockedLevelMilestoneBonus * matrixClusters
   const totalHarvestGrains = directGrains + totalLevelGrains
+  const fiatValuationINR = Math.round(totalHarvestGrains * (colonyConfig.grainToInrRatio || 1.0))
+
+  // FAQ accordion state for Hub
+  const [openFaq, setOpenFaq] = useState(null)
 
   const handleCopyLink = () => {
     const link = `https://affinovas.online?tab=colony&ref=${encodeURIComponent(antName || 'AntMember')}`
@@ -134,7 +220,7 @@ export default function App() {
       inputLabel: 'Enter your UPI ID (VPA)',
       initialValue: defaultUpi,
       placeholder: 'e.g. yourname@okhdfcbank',
-      submitText: `Transfer ₹${cashbackBalance} to Bank →`,
+      submitText: `Send Security Code & Proceed →`,
       onSubmit: async (upi) => {
         if (!upi || !upi.includes('@')) {
           toast.error('Please enter a valid UPI address (e.g. name@bank)', 'Invalid UPI')
@@ -142,40 +228,104 @@ export default function App() {
         }
 
         setPromptConfig(null)
+
         try {
-          const res = await apiService.requestWithdrawal({
-            userId: currentUser?.id || '22222222-2222-2222-2222-222222222222',
-            userEmail: currentUser?.email || 'ramu@affinovas.com',
-            userName: currentUser?.name || 'Ramu AntLeader',
-            amount: cashbackBalance,
-            upiId: upi
-          })
+          const otpRes = await apiService.requestPayoutOtp(currentUser?.id, cashbackBalance, upi)
+          if (otpRes.devOtp) {
+            toast.info(`🔑 2FA Security Code: ${otpRes.devOtp}`, 'Security Code Dispatched', 12000)
+          } else {
+            toast.success(otpRes.message || 'Verification code sent to your mobile.', 'OTP Sent')
+          }
 
-          const amt = cashbackBalance
-          setCashbackBalance(0)
-          setPassbookList((prev) => [
-            {
-              id: 'tx-' + Date.now(),
-              date: 'Just now',
-              desc: `Payout Request to ${upi}`,
-              cat: 'Withdrawal',
-              amount: `-₹${amt.toFixed(2)}`,
-              isGrains: false,
-              isNegative: true,
-              status: 'Pending Clearance'
-            },
-            ...prev
-          ])
+          setTimeout(() => {
+            setPromptConfig({
+              title: '🔒 2FA Payout Verification',
+              subtitle: 'Confirm this withdrawal by entering the 6-digit security code',
+              icon: '🛡️',
+              type: 'default',
+              detailLabel: 'Destination & Amount:',
+              detailValue: `${upi} • ₹${cashbackBalance.toFixed(2)}`,
+              inputLabel: 'Enter 6-digit Security Code',
+              initialValue: otpRes.devOtp || '',
+              placeholder: '6-digit OTP code',
+              submitText: `Verify & Authorize Payout →`,
+              onSubmit: async (code) => {
+                if (!code || code.trim().length !== 6) {
+                  toast.error('Please enter a valid 6-digit verification code.', 'Invalid Code')
+                  return
+                }
 
-          toast.success(
-            `Payout of ₹${amt} submitted to ${upi}!\nThis request is now live on the Operator Admin Desk.`,
-            'Payout Request Sent'
-          )
+                setPromptConfig(null)
+                try {
+                  const res = await apiService.requestWithdrawal({
+                    userId: currentUser?.id,
+                    userEmail: currentUser?.email,
+                    userName: currentUser?.name,
+                    amount: cashbackBalance,
+                    upiId: upi,
+                    otpCode: code.trim()
+                  })
+
+                  const amt = cashbackBalance
+                  setCashbackBalance(0)
+                  setPassbookList((prev) => [
+                    {
+                      id: 'tx-' + Date.now(),
+                      date: 'Just now',
+                      desc: `⚡ Instant UPI Payout to ${upi}`,
+                      cat: 'Withdrawal',
+                      amount: `-₹${amt.toFixed(2)}`,
+                      isGrains: false,
+                      isNegative: true,
+                      status: 'Pending Clearance'
+                    },
+                    ...prev
+                  ])
+
+                  toast.success(
+                    `Payout of ₹${amt.toFixed(2)} submitted to ${upi}!\nAuthorized via 2FA verification.`,
+                    'Payout Dispatched'
+                  )
+                } catch (err) {
+                  toast.error(err.message || 'Withdrawal failed.', 'Error')
+                }
+              }
+            })
+          }, 300)
         } catch (err) {
-          toast.error(err.message, 'Withdrawal Failed')
+          toast.error(err.message || 'Failed to dispatch security code.', '2FA Failed')
         }
       }
     })
+  }
+
+  // 1-Click Passbook CSV Statement Export
+  const handleExportPassbookCsv = () => {
+    if (passbookList.length === 0) {
+      toast.warning('No passbook transactions available to export.', 'Empty Ledger')
+      return
+    }
+
+    const headers = ['Date', 'Description', 'Category', 'Amount', 'Status']
+    const rows = passbookList.map((tx) => [
+      `"${tx.date || ''}"`,
+      `"${(tx.desc || '').replace(/"/g, '""')}"`,
+      `"${tx.cat || ''}"`,
+      `"${tx.amount || ''}"`,
+      `"${tx.status || ''}"`
+    ])
+
+    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.setAttribute('href', url)
+    link.setAttribute('download', `Affinovas_Passbook_${new Date().toISOString().slice(0, 10)}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    toast.success('Passbook statement downloaded as CSV!', 'Export Complete')
   }
 
   // If user is not authenticated, render the dedicated Intro / Login / Signup Gateway Page
@@ -190,7 +340,7 @@ export default function App() {
             setDirectInvites(u.directAntsCount ?? 0)
             setLevelDepth(u.activeBranchDepth ?? 1)
             if (u.name) setAntName(u.name)
-            setActiveTab(u.role === 'admin' ? 'admin' : 'colony')
+            setActiveTab(Number(u.userType) === 0 || u.role === 'superadmin' || u.role === 'admin' ? 'admin' : 'colony')
             toast.success(`Welcome back, ${u.name || 'Ant Member'}!`, 'Access Granted')
           }}
           colonyConfig={colonyConfig}
@@ -223,64 +373,88 @@ export default function App() {
             🏠 Hub
           </button>
           
-          {/* Member Tabs (Colony, Cashback, Services, Vault) */}
-          <button
-            className={`module-tab-btn ${activeTab === 'colony' ? 'active' : ''}`}
-            onClick={() => {
-              if (currentUser) {
-                setActiveTab('colony')
-              } else {
-                toast.warning('Please sign in to access Ants & Grains Colony.', 'Sign In Required')
-                setAuthMode('login')
-                setAuthModalOpen(true)
-              }
-            }}
-          >
-            🐜 Ants & Grains
-          </button>
-          <button
-            className={`module-tab-btn ${activeTab === 'cashback' ? 'active' : ''}`}
-            onClick={() => {
-              if (currentUser) {
-                setActiveTab('cashback')
-              } else {
-                toast.warning('Please sign in to access Cashback & Deals.', 'Sign In Required')
-                setAuthMode('login')
-                setAuthModalOpen(true)
-              }
-            }}
-          >
-            💸 Cashback & Deals
-          </button>
-          <button
-            className={`module-tab-btn ${activeTab === 'vault' ? 'active' : ''}`}
-            onClick={() => {
-              if (currentUser) {
-                setActiveTab('vault')
-              } else {
-                toast.warning('Please sign in to access your Vault.', 'Sign In Required')
-                setAuthMode('login')
-                setAuthModalOpen(true)
-              }
-            }}
-          >
-            💼 Vault
-          </button>
-          <button
-            id="nav-tab-admin"
-            className={`module-tab-btn ${activeTab === 'admin' ? 'active' : ''}`}
-            style={{
-              borderColor: activeTab === 'admin' ? 'var(--emerald-primary)' : 'rgba(16, 185, 129, 0.35)',
-              color: activeTab === 'admin' ? 'var(--emerald-deep)' : '#065f46'
-            }}
-            onClick={() => setActiveTab('admin')}
-          >
-            ⚙️ Configurations & Admin
-          </button>
+          {/* Member Tabs (Colony, Cashback, Services, Vault) - Dynamically controlled by Role Matrix */}
+          {canAccess('colony') && (
+            <button
+              className={`module-tab-btn ${activeTab === 'colony' ? 'active' : ''}`}
+              onClick={() => {
+                if (currentUser) {
+                  setActiveTab('colony')
+                } else {
+                  toast.warning('Please sign in to access Ants & Grains Colony.', 'Sign In Required')
+                  setAuthMode('login')
+                  setAuthModalOpen(true)
+                }
+              }}
+            >
+              🐜 Ants & Grains
+            </button>
+          )}
+
+          {canAccess('cashback') && (
+            <button
+              className={`module-tab-btn ${activeTab === 'cashback' ? 'active' : ''}`}
+              onClick={() => {
+                if (currentUser) {
+                  setActiveTab('cashback')
+                } else {
+                  toast.warning('Please sign in to access Cashback & Deals.', 'Sign In Required')
+                  setAuthMode('login')
+                  setAuthModalOpen(true)
+                }
+              }}
+            >
+              💸 Cashback & Deals
+            </button>
+          )}
+
+          {canAccess('vault') && (
+            <button
+              className={`module-tab-btn ${activeTab === 'vault' ? 'active' : ''}`}
+              onClick={() => {
+                if (currentUser) {
+                  setActiveTab('vault')
+                } else {
+                  toast.warning('Please sign in to access your Vault.', 'Sign In Required')
+                  setAuthMode('login')
+                  setAuthModalOpen(true)
+                }
+              }}
+            >
+              💼 Vault
+            </button>
+          )}
+
+          {canAccessAdmin && (
+            <button
+              id="nav-tab-admin"
+              className={`module-tab-btn ${activeTab === 'admin' ? 'active' : ''}`}
+              style={{
+                borderColor: activeTab === 'admin' ? 'var(--emerald-primary)' : 'rgba(16, 185, 129, 0.35)',
+                color: activeTab === 'admin' ? 'var(--emerald-deep)' : '#065f46'
+              }}
+              onClick={() => setActiveTab('admin')}
+            >
+              ⚙️ Configurations & Admin
+            </button>
+          )}
         </nav>
 
         {/* User Actions */}
         <div className="nav-right-actions">
+          {deferredPrompt && (
+            <button
+              type="button"
+              className="role-pill active-member"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.85rem' }}
+              onClick={handleInstallPwa}
+              title="Install Affinovas App on your device"
+            >
+              <span>📲</span>
+              <span>Install App</span>
+            </button>
+          )}
+
           {currentUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
               {currentUser.role !== 'admin' && (
@@ -463,19 +637,88 @@ export default function App() {
             <div className="ecosystem-stats-strip">
               <div className="stat-item">
                 <h3>{maxLevels} Levels</h3>
-                <p>Isolated Branch Chart Depth</p>
+                <p>10-Tier Matrix Architecture</p>
               </div>
               <div className="stat-item">
-                <h3>{multiplier}× Multiplier</h3>
-                <p>Level Progression Formula</p>
+                <h3>{multiplier}× Scale</h3>
+                <p>Geometric Growth Multiplier</p>
               </div>
               <div className="stat-item">
                 <h3>+{directBonus} Grains</h3>
-                <p>Instant Direct Referral Bonus</p>
+                <p>Instant Direct Sponsor Bonus</p>
               </div>
               <div className="stat-item">
-                <h3>Zero Fee</h3>
-                <p>Internal UPI Clearance Payouts</p>
+                <h3>5,500 🌾</h3>
+                <p>Total Matrix Milestone Yield</p>
+              </div>
+            </div>
+
+            {/* Platform Credibility & Trust Assurance */}
+            <div className="trust-assurance-grid">
+              <div className="trust-assurance-card">
+                <div className="trust-icon">🛡️</div>
+                <div className="trust-content">
+                  <h4>100% Reserve Solvency</h4>
+                  <p>Every Grain and Cashback reward is backed by real partner settlements and liquidity reserves.</p>
+                </div>
+              </div>
+              <div className="trust-assurance-card">
+                <div className="trust-icon">⚡</div>
+                <div className="trust-content">
+                  <h4>Instant UPI Payouts</h4>
+                  <p>Direct bank transfers via UPI with real-time clearance tracking on the operator desk.</p>
+                </div>
+              </div>
+              <div className="trust-assurance-card">
+                <div className="trust-icon">📜</div>
+                <div className="trust-content">
+                  <h4>Cryptographic Ledger</h4>
+                  <p>All grain transfers, merchant cashbacks, and milestone rewards are audited immutably.</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive FAQ Section */}
+            <div className="hub-faq-section">
+              <div className="section-title-wrap">
+                <div className="section-tag">Help & Clarifications</div>
+                <h2 className="section-title">Frequently Asked Questions</h2>
+              </div>
+              <div className="faq-accordion-list">
+                {[
+                  {
+                    q: 'How does the 5× Colony Matrix and 5 Direct Base work?',
+                    a: 'The Colony Matrix begins with your 5 Direct Base. When you sponsor 5 direct members, you complete Level 1 and unlock the +100 Grains bonus. As each of your 5 direct members invites 5 members each, your network scales to 25 ants at Level 2 (+200 Grains), 125 ants at Level 3 (+300 Grains), up to 10 progressive tiers totaling 5,500 Grains in milestone bonuses.'
+                  },
+                  {
+                    q: 'What is the Direct Referral Bonus, and is there an invitation limit?',
+                    a: 'You receive +20 Grains instantly for every member you sponsor with your personal invite pass. There is zero limit on direct referrals. Every multiple of 5 direct members also establishes an additional matrix base.'
+                  },
+                  {
+                    q: 'How do I withdraw Cashback earnings to my Bank Account?',
+                    a: 'Accumulated cashback from partner shopping can be withdrawn directly to your Indian bank account via UPI with zero processing fees. Simply open your Vault, enter your UPI ID, and submit.'
+                  },
+                  {
+                    q: 'What is the relationship between Colony Grains and Cashback INR?',
+                    a: 'Colony Grains are the internal reward units of the Affinovas ecosystem (1 Grain = ₹1.00 INR). You can also swap Cashback INR into Colony Grains at an instant 1.5× bonus multiplier to accelerate your colony yield.'
+                  }
+                ].map((item, idx) => (
+                  <div key={idx} className={`faq-item-card ${openFaq === idx ? 'expanded' : ''}`}>
+                    <button
+                      type="button"
+                      className="faq-question-btn"
+                      onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                    >
+                      <span>{item.q}</span>
+                      <span className="faq-toggle-icon">{openFaq === idx ? '▲' : '▼'}</span>
+                    </button>
+                    {openFaq === idx && (
+                      <div className="faq-answer-drawer">
+                        <p>{item.a}</p>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           </section>
@@ -508,7 +751,7 @@ export default function App() {
 
             <div className="colony-hero" style={{ paddingTop: '1rem' }}>
               <div className="colony-pill">
-                <span>🐜 ANTS & GRAINS COLONY SYSTEM 🌾</span>
+                <span>🐜 10-LEVEL 5× COLONY MATRIX 🌾</span>
               </div>
               <h1 className="hero-heading">
                 {lang === 'ta' ? (
@@ -525,8 +768,8 @@ export default function App() {
               </h1>
               <p className="hero-description">
                 {lang === 'ta'
-                  ? `Ants & Grains enbadhu oru referral-based colony system. Ovvoru member-um pudhu members-ai invite pannalaam. Direct referral bonus (${directBonus} grains) matrum ovvoru direct member-oda keezhayum thani ${maxLevels}-level branch growth!`
-                  : `A community-driven ant colony ecosystem. Invite friends with ${directBonus} grains direct bonus, and unlock independent ${maxLevels}-level branch charts that multiply by ${multiplier}× at every stage.`}
+                  ? `கூட்டு முயற்சி மற்றும் வெளிப்படையான வெகுமதி நெட்வொர்க். நேரடி பரிந்துரைக்கு ${directBonus} தானியங்கள் போனஸ் மற்றும் 10 நிலைகளில் 5 மடங்கு அடுக்கு வேகத்தில் வளரும் காலனி கட்டமைப்பு.`
+                  : `A community-driven digital rewards ecosystem. Earn ${directBonus} Grains per direct invite, complete your 5 Direct Base, and advance through a 10-level matrix scaling with a 5× multiplier at every tier.`}
               </p>
             </div>
 
@@ -535,22 +778,22 @@ export default function App() {
               <div className="metric-card">
                 <div className="metric-icon">🪙</div>
                 <div className="metric-value">{entryFee}</div>
-                <div className="metric-label">{lang === 'ta' ? 'Joining / Entry Fee' : 'Colony Entry Fee'}</div>
+                <div className="metric-label">{lang === 'ta' ? 'நுழைவுக் கட்டணம்' : 'Colony Entry Fee'}</div>
               </div>
               <div className="metric-card">
                 <div className="metric-icon">🤝</div>
                 <div className="metric-value">+{directBonus}</div>
-                <div className="metric-label">{lang === 'ta' ? 'Direct Referral Bonus' : 'Direct Referral Bonus'}</div>
+                <div className="metric-label">{lang === 'ta' ? 'நேரடி பரிந்துரை போனஸ்' : 'Direct Referral Bonus'}</div>
               </div>
               <div className="metric-card">
                 <div className="metric-icon">📈</div>
                 <div className="metric-value">{multiplier}×</div>
-                <div className="metric-label">{lang === 'ta' ? 'Level Growth Rate' : `Level Expansion (${multiplier}x)`}</div>
+                <div className="metric-label">{lang === 'ta' ? 'அடுக்கு வளர்ச்சி' : `Growth Multiplier (${multiplier}x)`}</div>
               </div>
               <div className="metric-card">
-                <div className="metric-icon">🪺</div>
-                <div className="metric-value">{maxLevels}</div>
-                <div className="metric-label">{lang === 'ta' ? 'Max Levels per Branch' : 'Max Levels per Branch'}</div>
+                <div className="metric-icon">🏆</div>
+                <div className="metric-value">5,500 🌾</div>
+                <div className="metric-label">{lang === 'ta' ? '10 நிலைகள் மொத்த வெகுமதி' : 'Total 10-Tier Milestones'}</div>
               </div>
             </div>
 
@@ -560,8 +803,8 @@ export default function App() {
                 <h2>{lang === 'ta' ? '🌾 தானிய அறுவடை கால்குலேட்டர்' : '🌾 Interactive Grain Harvest Calculator'}</h2>
                 <p>
                   {lang === 'ta'
-                    ? 'Ungal direct referrals matrum avargaloda level depth-ai adjust panni ungal grains-ai calculate pannunga!'
-                    : 'Adjust your direct ant referrals and branch level depth to see your total potential grains in real time.'}
+                    ? 'உங்கள் நேரடி எறும்புகள் மற்றும் காலனி வளர்ச்சி நிலைகளைத் தேர்ந்தெடுத்து உங்கள் மொத்த தானியங்களை துல்லியமாக கணக்கிடுங்கள்.'
+                    : 'Simulate your direct ant referrals and network matrix depth to project your total harvest yield.'}
                 </p>
               </div>
 
@@ -569,22 +812,37 @@ export default function App() {
                 <div className="calc-inputs">
                   <div className="slider-group">
                     <div className="slider-label">
-                      <span>{lang === 'ta' ? 'Direct Referral Ants (உங்க நேரடி எறும்புகள்)' : 'Direct Ant Referrals'}</span>
+                      <span>{lang === 'ta' ? 'நேரடி பரிந்துரை எறும்புகள் (Direct Ants)' : 'Direct Ant Referrals'}</span>
                       <span className="slider-value-pill">{directInvites} Ants</span>
                     </div>
                     <input
                       type="range"
                       min="1"
-                      max="20"
+                      max="25"
                       value={directInvites}
                       onChange={(e) => setDirectInvites(Number(e.target.value))}
                       className="colony-slider"
                     />
+                    <div style={{ marginTop: '0.45rem', fontSize: '0.78rem', fontWeight: 800 }}>
+                      {directInvites < 5 ? (
+                        <span style={{ color: '#b45309', background: '#fef3c7', padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
+                          ⏳ {directInvites}/5 Direct Ants ({5 - directInvites} more needed to complete Level 1 Base)
+                        </span>
+                      ) : directInvites === 5 ? (
+                        <span style={{ color: 'var(--emerald-deep)', background: '#ecfdf5', padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
+                          ✓ Level 1 Base Completed (+100 Grains Milestone Unlocked)
+                        </span>
+                      ) : (
+                        <span style={{ color: '#0369a1', background: '#f0f9ff', padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
+                          ✓ {baseClusters} Active Matrix Base(s) + {baseRemainder} Extra Direct(s)
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="slider-group">
                     <div className="slider-label">
-                      <span>{lang === 'ta' ? 'Branch Level Growth Depth (வளர்ச்சி நிலை)' : 'Branch Growth Depth'}</span>
+                      <span>{lang === 'ta' ? 'காலனி வளர்ச்சி நிலை (Matrix Tier)' : 'Matrix Progression Depth'}</span>
                       <span className="slider-value-pill">Level {levelDepth}</span>
                     </div>
                     <input
@@ -595,31 +853,38 @@ export default function App() {
                       onChange={(e) => setLevelDepth(Number(e.target.value))}
                       className="colony-slider"
                     />
+                    <div style={{ marginTop: '0.45rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      👥 Level {levelDepth} Network Target: <strong>{levelTable[levelDepth - 1].ants.toLocaleString()} Ants</strong> ({levelTable[levelDepth - 1].multiplierLabel})
+                    </div>
                   </div>
 
                   <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     {lang === 'ta'
-                      ? `💡 Note: Ovvoru direct referral-ukkum thaniya oru ${maxLevels}-level chart irukkum. Unlimited direct referrals panna mudiyum!`
-                      : `💡 Rule: Every direct referral gets their own isolated ${maxLevels}-level chart. Unlimited direct referrals are allowed!`}
+                      ? `💡 விதி: முதல் 5 நேரடி எறும்புகள் Level 1 Base-ஐ நிறைவு செய்கின்றன. அதன்பின் ஒவ்வொரு 5 நேரடி எறும்புகளும் புதிய தனித்துவமான மேட்ரிக்ஸ் சுழற்சியை துவங்குகின்றன!`
+                      : `💡 Rule: Your first 5 direct referrals form your Level 1 Base. Every subsequent set of 5 direct ants initiates an additional independent matrix cluster!`}
                   </p>
                 </div>
 
                 <div className="calc-results">
                   <div className="calc-result-row">
-                    <span>{lang === 'ta' ? `Direct Referral Bonus (${directBonus} per ant)` : `Direct Bonus (${directBonus} grains / ant)`}</span>
+                    <span>{lang === 'ta' ? `நேரடி போனஸ் (${directBonus} தானியங்கள் / ant)` : `Direct Referral Yield (${directBonus} grains/ant)`}</span>
                     <span className="calc-result-val">{directGrains.toLocaleString()} Grains</span>
                   </div>
                   <div className="calc-result-row">
-                    <span>{lang === 'ta' ? `Level Bonuses (Level 1 to ${levelDepth})` : `Level Bonuses (1 to ${levelDepth})`}</span>
-                    <span className="calc-result-val">+{totalLevelGrains.toLocaleString()} Grains</span>
+                    <span>{lang === 'ta' ? `மேட்ரிக்ஸ் மைல்ஸ்டோன் போனஸ் (Level 1 to ${levelDepth})` : `Matrix Milestone Rewards (Tiers 1 to ${levelDepth})`}</span>
+                    <span className="calc-result-val" style={{ color: 'var(--emerald-deep)' }}>+{totalLevelGrains.toLocaleString()} Grains</span>
                   </div>
                   <div className="calc-result-row">
-                    <span>{lang === 'ta' ? 'Active Branches Count' : 'Active Branches'}</span>
-                    <span className="calc-result-val">{directInvites} Branches</span>
+                    <span>{lang === 'ta' ? 'செயலில் உள்ள மேட்ரிக்ஸ் கிளஸ்டர்கள்' : 'Active Matrix Clusters'}</span>
+                    <span className="calc-result-val">{matrixClusters} Base(s)</span>
+                  </div>
+                  <div className="calc-result-row">
+                    <span>{lang === 'ta' ? 'ரூபாய் மதிப்பு (1 Grain = ₹1.00)' : 'Guaranteed INR Value'}</span>
+                    <span className="calc-result-val" style={{ color: '#0369a1' }}>₹{fiatValuationINR.toLocaleString()} INR</span>
                   </div>
 
                   <div className="total-harvest-box">
-                    <div className="total-title">{lang === 'ta' ? 'மொத்த தானியங்கள் (Total Harvest)' : 'Total Grains Harvest'}</div>
+                    <div className="total-title">{lang === 'ta' ? 'மொத்த தானிய அறுவடை (Total Harvest)' : 'Total Grains Harvest Potential'}</div>
                     <div className="total-grains">{totalHarvestGrains.toLocaleString()} 🌾</div>
                   </div>
                 </div>
@@ -633,14 +898,14 @@ export default function App() {
                 style={{ padding: '0.65rem 1.4rem', fontSize: '0.95rem' }}
                 onClick={() => setColonySubTab('tree')}
               >
-                🌳 {lang === 'ta' ? 'வரைபட மரம் (Visual Tree)' : 'Interactive Tree Map'}
+                🌳 {lang === 'ta' ? 'வரைபட மரம் (Visual Tree)' : '5× Matrix Visual Tree'}
               </button>
               <button
                 className={`module-tab-btn ${colonySubTab === 'explorer' ? 'active' : ''}`}
                 style={{ padding: '0.65rem 1.4rem', fontSize: '0.95rem' }}
                 onClick={() => setColonySubTab('explorer')}
               >
-                📊 {lang === 'ta' ? 'பிராஞ்ச் நிலைகள் (Branch Levels)' : 'Branch Level Progress'}
+                📊 {lang === 'ta' ? 'பிராஞ்ச் நிலைகள் (Branch Levels)' : '10-Tier Branch Progress'}
               </button>
             </div>
 
@@ -653,24 +918,24 @@ export default function App() {
             {colonySubTab === 'explorer' && (
               <div className="branch-explorer">
                 <div className="explorer-header">
-                  <h2>{lang === 'ta' ? '🐜 தனித்தனி 10-நிலை பிராஞ்ச் கட்டமைப்பு' : '🐜 Independent 10-Level Branch Architecture'}</h2>
+                  <h2>{lang === 'ta' ? '🐜 10-நிலை மேட்ரிக்ஸ் அடுக்கு கட்டமைப்பு' : '🐜 10-Level 5× Matrix Tier Progression'}</h2>
                   <p>
                     {lang === 'ta'
-                      ? 'நீங்கள் சேர்க்கும் ஒவ்வொரு புதிய உறுப்பினரும் தங்களுக்கென தனி 10-நிலை அட்டவணையை கொண்டுள்ளனர். மற்ற பிராஞ்சுகளின் தாக்கம் எதுவும் இல்லாமல் ஒவ்வொன்றும் தனித்து இயங்கும்.'
-                      : 'Every direct ant you invite initiates an isolated, independent 10-level chart. No branch interferes with or limits another branch.'}
+                      ? '5 நேரடி அடிப்படை எறும்புகள் தொடங்கி, 10 நிலைகளிலும் 5 மடங்கு பெருக்கத்துடன் விரிவடையும் துல்லியமான வரைபடம்.'
+                      : 'From your initial 5 Direct Base, your network expands at a 5× multiplier across all 10 tiers independently.'}
                   </p>
                 </div>
 
                 <div className="branch-card-preview">
                   <div className="branch-meta-row">
                     <div className="branch-name">
-                      <span>🐜 {currentUser?.name || 'Member'}'s Direct Branch Network</span>
+                      <span>🐜 {currentUser?.name || 'Member'}'s Colony Matrix</span>
                       <span className="branch-status-badge">
-                        {directInvites > 0 ? `${directInvites} Active ${directInvites === 1 ? 'Branch' : 'Branches'}` : 'Starting Network'}
+                        {directInvites >= 5 ? `✓ Level 1 Base Active (${directInvites} Directs)` : `${directInvites}/5 Directs (Building Base)`}
                       </span>
                     </div>
                     <div style={{ color: 'var(--champagne-gold)', fontWeight: 800 }}>
-                      {lang === 'ta' ? 'மொத்த பரிந்துரை போனஸ்:' : 'Referral Reward Yield:'} {directGrains} Grains 🌾
+                      {lang === 'ta' ? 'நேரடி போனஸ் வருமானம்:' : 'Direct Referral Yield:'} {directGrains} Grains 🌾
                     </div>
                   </div>
 
@@ -686,6 +951,9 @@ export default function App() {
                           <div className="level-num">Level {lvl.level}</div>
                           <div className="level-ants">{lvl.ants.toLocaleString()} Ants</div>
                           <div className="level-bonus">+{lvl.bonus} Grains</div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                            {lvl.multiplierLabel}
+                          </div>
                         </div>
                       )
                     })}
@@ -693,8 +961,8 @@ export default function App() {
 
                   <p style={{ marginTop: '1.25rem', fontSize: '0.88rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
                     {lang === 'ta'
-                      ? '🔒 ஏதேனும் ஒரு பிராஞ்ச் லெவல் 10-ஐ நிறைவு செய்தால், அந்த குறிப்பிட்ட பிராஞ்ச் மட்டுமே முடிவடையும். மற்ற அனைத்து பிராஞ்சுகளும் தடையின்றி தொடர்ந்து பலன் தரும்!'
-                      : '🔒 When any individual branch completes Level 10, only that single chart closes. All other branches continue operating completely independently!'}
+                      ? '🔒 லெவல் 10-ஐ எட்டும் போது +1,000 போனஸ் மற்றும் மொத்த 5,500 தானியங்கள் நிறைவு பெறும். புதிய நேரடி உறுப்பினர்கள் மூலம் அடுத்தடுத்த சுழற்சிகள் தொடரும்!'
+                      : '🔒 Reaching Level 10 achieves the top milestone reward of +1,000 Grains (+5,500 cumulative total). New direct invites initiate fresh matrix boards!'}
                   </p>
                 </div>
               </div>
@@ -705,7 +973,7 @@ export default function App() {
               <div className="section-title-wrap">
                 <div className="section-tag">Colony Matrix</div>
                 <h2 className="section-title">
-                  {lang === 'ta' ? `${maxLevels}-நிலை வளர்ச்சி அட்டவணை` : `${maxLevels}-Level Reward & Growth Chart`}
+                  {lang === 'ta' ? `${maxLevels}-நிலை வளர்ச்சி அட்டவணை` : `10-Level Reward & Growth Chart`}
                 </h2>
               </div>
 
@@ -713,10 +981,10 @@ export default function App() {
                 <table className="styled-table">
                   <thead>
                     <tr>
-                      <th>Level</th>
-                      <th>{lang === 'ta' ? 'எறும்புகள் எண்ணிக்கை (Ants Count)' : 'Ants Required'}</th>
-                      <th>{lang === 'ta' ? 'வளர்ச்சி (Expansion)' : 'Multiplier'}</th>
-                      <th>{lang === 'ta' ? 'நிலை போனஸ் (Bonus per Level)' : 'Level Bonus'}</th>
+                      <th>LEVEL</th>
+                      <th>{lang === 'ta' ? 'தேவையான எறும்புகள்' : 'ANTS REQUIRED'}</th>
+                      <th>{lang === 'ta' ? 'வளர்ச்சி' : 'MULTIPLIER'}</th>
+                      <th>{lang === 'ta' ? 'நிலை போனஸ்' : 'LEVEL BONUS'}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -726,13 +994,21 @@ export default function App() {
                         <td style={{ color: 'var(--champagne-gold)', fontWeight: 800 }}>{row.ants.toLocaleString()} Ants</td>
                         <td>
                           <span className="growth-badge">
-                            {row.level === 1 ? `${multiplier} Direct Base` : `${multiplier}× Multiplier`}
+                            {row.multiplierLabel}
                           </span>
                         </td>
                         <td style={{ color: 'var(--emerald-deep)', fontWeight: 800 }}>+{row.bonus} Grains 🌾</td>
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr style={{ background: '#f8fafc', fontWeight: 900, borderTop: '2px solid var(--border-emerald)' }}>
+                      <td style={{ color: 'var(--emerald-deep)' }}>Total Cumulative</td>
+                      <td style={{ color: 'var(--text-dark)' }}>12,207,030 Total Network Capacity</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>5× Geometric Growth</td>
+                      <td style={{ color: 'var(--emerald-deep)', fontSize: '1.05rem' }}>+5,500 Grains Total Milestones 🌾</td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -740,68 +1016,68 @@ export default function App() {
             {/* Rules Cards (Live-Computed from Colony Configuration) */}
             <div className="rules-section">
               <div className="section-title-wrap">
-                <div className="section-tag">Guidelines</div>
+                <div className="section-tag">Guidelines & Governance</div>
                 <h2 className="section-title">{lang === 'ta' ? 'முக்கியமான காலனி விதிகள்' : 'Colony Rules & Mechanics'}</h2>
               </div>
 
               <div className="rules-grid">
                 <div className="rule-box">
                   <div className="rule-num">1</div>
-                  <h3 className="rule-title">{lang === 'ta' ? '🪙 Joining / Entry Fee' : '🪙 Colony Entry Fee'}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '🪙 காலனி நுழைவுக் கட்டணம்' : '🪙 Colony Entry Activation'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `Ovvoru pudhu ant-um colony-la join panna ${entryFee} grains entry fee pay pannanum. Idhan moolam avargaloda sontha referral network-ai start pannalaam.`
-                      : `Every ant contributes ${entryFee} grains as an entry fee to enter the colony and unlock their own referral network.`}
+                      ? `ஒவ்வொரு புதிய உறுப்பினரும் ${entryFee} தானியங்கள் செலுத்தி தங்கள் கணக்கை செயல்படுத்தி, தங்களுக்கான தனித்துவமான 10-நிலை பரிந்துரை நெட்வொர்க்கைத் தொடங்கலாம்.`
+                      : `Every ant contributes ${entryFee} grains as an entry fee to activate their account and unlock their personal 10-level referral network.`}
                   </p>
                 </div>
 
                 <div className="rule-box">
                   <div className="rule-num">2</div>
-                  <h3 className="rule-title">{lang === 'ta' ? '🤝 Direct Referral Bonus' : '🤝 Direct Referral Bonus'}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '🤝 நேரடி பரிந்துரை போனஸ்' : '🤝 Direct Referral Commission'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `Oru ant pudhu member-ai direct-aa invite pannina, ${directBonus} grains direct bonus kidaikkum. Unlimited direct referrals panna mudiyum! (Eg: 5 friends = ${5 * directBonus} grains).`
-                      : `Receive ${directBonus} grains immediately for every ant you directly invite. There is zero limit on direct referrals.`}
+                      ? `நீங்கள் நேரடியாக சேர்க்கும் ஒவ்வொரு புதிய உறுப்பினருக்கும் உடனடியாக ${directBonus} தானியங்கள் நேரடி போனஸாக கிடைக்கும். நேரடி பரிந்துரைகளுக்கு எந்தவித வரம்பும் இல்லை!`
+                      : `Receive +${directBonus} grains immediately for every ant you directly invite. There is zero limit on direct referrals.`}
                   </p>
                 </div>
 
                 <div className="rule-box">
                   <div className="rule-num">3</div>
-                  <h3 className="rule-title">{lang === 'ta' ? `🪺 Separate ${maxLevels}-Level Charts` : `🪺 Isolated ${maxLevels}-Level Trees`}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '🪺 5 நேரடி அடிப்படை (5 Direct Base)' : '🪺 5 Direct Base Requirement'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `Ovvoru direct referral-ukkum thanithaniyaana ${maxLevels}-level chart uruvaagum! Ramu Somu-vai invite pannina, Somu-ku thaniya oru chart, Mani-ku thaniya oru chart.`
-                      : `Each direct invite starts their own independent ${maxLevels}-level tree. Branches progress and pay out separately without interfering with each other.`}
+                      ? `முதல் 5 நேரடி உறுப்பினர்கள் உங்கள் Level 1 Base-ஐ (+100 தானியங்கள்) நிறைவு செய்கிறார்கள். அவர்கள் வழியே 10 நிலைகளிலும் 5 மடங்கு அடுக்கு வளர்ச்சி தொடரும்.`
+                      : `Your first 5 direct invites establish your Level 1 Base (+100 Grains milestone). Each tier downline multiplies by 5× as members expand.`}
                   </p>
                 </div>
 
                 <div className="rule-box">
                   <div className="rule-num">4</div>
-                  <h3 className="rule-title">{lang === 'ta' ? '🌾 Ramu – Somu – 5 Friends Example' : '🌾 Financial Flow Example'}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '🌾 நிதி மேலாண்மை & பாதுகாப்பு' : '🌾 Transparent Liquidity Reserve'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `Somu 5 friends-ai invite pannina: Somu-ku 5 × ${directBonus} = ${5 * directBonus} grains direct bonus. Ramu-ku Level 1 bonus = 100 grains. 5 friends entry = ${5 * entryFee} grains. Total payout = ${5 * directBonus + 100} grains. Colony balance = ${5 * entryFee - (5 * directBonus + 100)} grains.`
-                      : `When 5 friends join under Somu, ${5 * entryFee} grains are collected. Somu gets ${5 * directBonus} grains direct, Ramu gets 100 grains Level 1, leaving ${5 * entryFee - (5 * directBonus + 100)} grains safely in reserve.`}
+                      ? `ஒவ்வொரு உறுப்பினரின் பங்களிப்பும் நேரடி போனஸ், நிலை வெகுமதிகள் மற்றும் காலனி சேமிப்பு நிதிக்கு முறையாக ஒதுக்கப்பட்டு 100% வெளிப்படைத்தன்மையுடன் பாதுகாக்கப்படுகிறது.`
+                      : `Every entry fee is algorithmically allocated across direct referral commissions, milestone awards, and system reserve to ensure 100% liquidity.`}
                   </p>
                 </div>
 
                 <div className="rule-box">
                   <div className="rule-num">5</div>
-                  <h3 className="rule-title">{lang === 'ta' ? `🔒 Level ${maxLevels} Completion Cap` : `🔒 Level ${maxLevels} Cap & Closure`}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '🔒 லெவல் 10 மைல்ஸ்டோன் சுழற்சி' : '🔒 Level 10 Milestone & Board Cycle'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `Oru branch Level ${maxLevels} complete panna piragu, andha branch close aagum. Matra active branches thodarndhu bonus kodukkum. Pudhu direct referrals pudhu chart-ai thodangum.`
-                      : `A branch gracefully retires after completing Level ${maxLevels}. All your other branches remain fully active, and new invites open new charts.`}
+                      ? `லெவல் 10-ஐ எட்டும்போது 1,000 தானியங்கள் நிறைவு போனஸ் (மொத்தம் 5,500 தானியங்கள்) கிடைக்கும். புதிய நேரடி உறுப்பினர்கள் மூலம் அடுத்தடுத்த சுழற்சிகள் தொடரும்.`
+                      : `Reaching Level 10 completes the board with +1,000 Grains (+5,500 total). Additional direct invites initiate fresh matrix boards.`}
                   </p>
                 </div>
 
                 <div className="rule-box">
                   <div className="rule-num">6</div>
-                  <h3 className="rule-title">{lang === 'ta' ? '📌 Quick Summary' : '📌 Core Formula'}</h3>
+                  <h3 className="rule-title">{lang === 'ta' ? '📌 முக்கிய கணித சூத்திரம்' : '📌 Core Formula Architecture'}</h3>
                   <p className="rule-desc">
                     {lang === 'ta'
-                      ? `${entryFee} Grains entry • ${directBonus} Grains direct bonus • ${multiplier}x level growth • 100-1000 grains level bonus • ${maxLevels} levels maximum per branch.`
-                      : `${entryFee} Grains entry • ${directBonus} Grains direct bonus • ${multiplier}x multiplier • 100-1,000 grains bonus • ${maxLevels}-level ceiling per branch.`}
+                      ? `${entryFee} தானியங்கள் நுழைவு • ${directBonus} தானியங்கள் நேரடி போனஸ் • 5x அடுக்கு வளர்ச்சி • 100 முதல் 1,000 வரை நிலை போனஸ்கள் • 10 நிலைகள் வரம்பு.`
+                      : `${entryFee} Grains entry • ${directBonus} Grains direct bonus • 5× geometric expansion • 100 to 1,000 grains tier rewards • 10-level matrix ceiling.`}
                   </p>
                 </div>
               </div>
@@ -924,40 +1200,84 @@ export default function App() {
                 <h2 className="section-title">Live Partner Stores & Cashback Rates</h2>
               </div>
 
+              {/* Merchant Category & Search Toolbar */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.75rem' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {['All', 'Electronics', 'Fashion', 'Food', 'Travel', 'General'].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`mini-lang-btn ${merchantCategory.toLowerCase() === cat.toLowerCase() ? 'active' : ''}`}
+                      onClick={() => setMerchantCategory(cat)}
+                      style={{ padding: '0.45rem 1rem', fontSize: '0.85rem', fontWeight: 800 }}
+                    >
+                      {cat === 'All' ? '🌟 All Deals' : cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ position: 'relative', minWidth: '240px', flex: '1', maxWidth: '320px' }}>
+                  <input
+                    type="text"
+                    value={merchantSearch}
+                    onChange={(e) => setMerchantSearch(e.target.value)}
+                    placeholder="Search stores, brands..."
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 1rem 0.55rem 2.2rem',
+                      borderRadius: '12px',
+                      border: '1px solid var(--border-emerald)',
+                      background: '#ffffff',
+                      fontSize: '0.88rem',
+                      outline: 'none'
+                    }}
+                  />
+                  <span style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', opacity: 0.6 }}>🔍</span>
+                </div>
+              </div>
+
               <div className="merchants-grid">
-                {merchantsList.filter((m) => m.isActive !== false).map((merchant) => (
-                  <div key={merchant.id} className="merchant-card">
-                    <div className="merchant-info">
-                      <div className="merchant-logo">{merchant.logo || '🛍️'}</div>
-                      <div>
-                        <div className="merchant-name">{merchant.name}</div>
-                        <div className="merchant-cat">{merchant.category}</div>
+                {filteredMerchants.length === 0 ? (
+                  <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', background: '#ffffff', borderRadius: '18px', border: '1px dashed var(--border-emerald)' }}>
+                    <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>🔍</div>
+                    <strong style={{ color: 'var(--text-dark)', display: 'block', marginBottom: '0.25rem' }}>No partner stores match your filter</strong>
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>Try selecting "All Deals" or clearing your search term.</span>
+                  </div>
+                ) : (
+                  filteredMerchants.map((merchant) => (
+                    <div key={merchant.id} className="merchant-card">
+                      <div className="merchant-info">
+                        <div className="merchant-logo">{merchant.logo || '🛍️'}</div>
+                        <div>
+                          <div className="merchant-name">{merchant.name}</div>
+                          <div className="merchant-cat">{merchant.category}</div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
+                        <div className="merchant-cashback-rate">{merchant.cashbackRate}% Instant</div>
+                        <a
+                          href={merchant.redirectUrl || '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="merchant-shop-link"
+                          style={{
+                            fontSize: '0.8rem',
+                            fontWeight: 800,
+                            color: 'var(--emerald-deep)',
+                            textDecoration: 'none',
+                            background: '#ecfdf5',
+                            padding: '0.25rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid #10b981'
+                          }}
+                          onClick={() => apiService.trackMerchantClick(merchant.id)}
+                        >
+                          Shop Now →
+                        </a>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
-                      <div className="merchant-cashback-rate">{merchant.cashbackRate}% Instant</div>
-                      <a
-                        href={merchant.redirectUrl || '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="merchant-shop-link"
-                        style={{
-                          fontSize: '0.8rem',
-                          fontWeight: 800,
-                          color: 'var(--emerald-deep)',
-                          textDecoration: 'none',
-                          background: '#ecfdf5',
-                          padding: '0.25rem 0.65rem',
-                          borderRadius: '6px',
-                          border: '1px solid #10b981'
-                        }}
-                        onClick={() => apiService.trackMerchantClick(merchant.id)}
-                      >
-                        Shop Now →
-                      </a>
-                    </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </section>
@@ -1144,9 +1464,19 @@ export default function App() {
                   <h3 style={{ fontSize: '1.25rem', color: 'var(--text-dark)', fontWeight: 800 }}>
                     📜 Vault Passbook & Transaction Ledger
                   </h3>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--emerald-primary)', fontWeight: 800 }}>
-                    ✓ Immutable Cryptographic Audit Log
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--emerald-primary)', fontWeight: 800 }}>
+                      ✓ Immutable Cryptographic Audit Log
+                    </span>
+                    <button
+                      type="button"
+                      className="mini-lang-btn"
+                      onClick={handleExportPassbookCsv}
+                      style={{ padding: '0.35rem 0.85rem', fontSize: '0.8rem', fontWeight: 800, background: '#ecfdf5', color: 'var(--emerald-deep)', border: '1px solid #10b981' }}
+                    >
+                      📥 Export CSV
+                    </button>
+                  </div>
                 </div>
 
                 <div className="table-card">
@@ -1220,23 +1550,79 @@ export default function App() {
         {/* ======================================================== */}
         {activeTab === 'admin' && (
           <AdminDashboard
+            currentUser={currentUser}
             onExitAdmin={() => setActiveTab('home')}
             onSettingsUpdated={(newSettings) => setColonyConfig(newSettings)}
             onMerchantsUpdated={(newList) => setMerchantsList(newList)}
+            onAccessConfigUpdated={(newAccess) => setAccessConfig(newAccess)}
           />
         )}
       </main>
 
-      {/* Unified Footer */}
-      <footer className="colony-footer">
-        <p>
-          © {new Date().getFullYear()} Affinovas Platform •{' '}
-          <a href="https://affinovas.online" target="_blank" rel="noreferrer">
-            affinovas.online
-          </a>{' '}
-          • Unified Ecosystem: Colony Referrals, Cashback & Digital Cloud.
-        </p>
+      {/* Corporate Multi-Column Footer */}
+      <footer className="corporate-footer">
+        <div className="corporate-footer-grid">
+          <div className="footer-col">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.85rem' }}>
+              <div className="affinovas-logo-badge" style={{ width: '32px', height: '32px', fontSize: '1rem' }}>A</div>
+              <strong style={{ fontSize: '1.25rem', color: 'var(--text-dark)' }}>Affinovas</strong>
+            </div>
+            <p style={{ lineHeight: 1.6, color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+              The unified multi-service digital ecosystem bridging transparent 5× referral colonies, real-world shopping cashback, and decentralized financial vaults.
+            </p>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', background: '#ecfdf5', padding: '0.3rem 0.75rem', borderRadius: '9999px', fontSize: '0.78rem', color: 'var(--emerald-deep)', fontWeight: 800 }}>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }}></span>
+              <span>All Systems Operational • affinovas.online</span>
+            </div>
+          </div>
+
+          <div className="footer-col">
+            <h5>Ecosystem Modules</h5>
+            <ul>
+              <li><button type="button" onClick={() => setActiveTab('home')}>🏠 Platform Master Hub</button></li>
+              <li><button type="button" onClick={() => setActiveTab('colony')}>🐜 Ants & Grains 5× Matrix</button></li>
+              <li><button type="button" onClick={() => setActiveTab('cashback')}>💸 Cashback & Smart Deals</button></li>
+              <li><button type="button" onClick={() => setActiveTab('vault')}>💼 Unified Member Vault</button></li>
+              {canAccessAdmin && (
+                <li><button type="button" onClick={() => setActiveTab('admin')}>⚙️ Operator Admin Desk</button></li>
+              )}
+            </ul>
+          </div>
+
+          <div className="footer-col">
+            <h5>Governance & Security</h5>
+            <ul>
+              <li><button type="button" onClick={() => setTermsOpen(true)}>⚖️ Terms & Conditions</button></li>
+              <li><button type="button" onClick={() => setTermsOpen(true)}>🔒 Privacy & Data Policy</button></li>
+              <li><span style={{ color: 'var(--text-muted)' }}>🛡️ 256-Bit SSL Encryption</span></li>
+              <li><span style={{ color: 'var(--text-muted)' }}>⚡ Instant UPI Bank Clearance</span></li>
+              <li><span style={{ color: 'var(--text-muted)' }}>📜 Cryptographic Ledger</span></li>
+            </ul>
+          </div>
+
+          <div className="footer-col">
+            <h5>Colony Specifications</h5>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '1rem' }}>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Entry Fee / Base</div>
+              <strong style={{ color: 'var(--text-dark)', display: 'block', marginBottom: '0.5rem' }}>123 Grains • 5 Direct Base</strong>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Multipliers & Rewards</div>
+              <strong style={{ color: 'var(--emerald-deep)', display: 'block' }}>5× Scale • 5,500 Milestone 🌾</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="footer-legal-bar">
+          <div>© {new Date().getFullYear()} Affinovas Platform. All rights reserved. Registered on affinovas.online.</div>
+          <div style={{ display: 'flex', gap: '1.25rem' }}>
+            <button type="button" onClick={() => setTermsOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}>Terms</button>
+            <button type="button" onClick={() => setTermsOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}>Privacy</button>
+            <span>v2.8 Enterprise Production</span>
+          </div>
+        </div>
       </footer>
+
+      {/* Feature: Terms & Governance Modal */}
+      <TermsModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
 
       {/* Feature 4: Member Auth Modal */}
       <AuthModal

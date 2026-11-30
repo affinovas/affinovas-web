@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { apiService } from '../services/apiService'
 import { toast } from './Toast'
+import TermsModal from './TermsModal'
 import './AuthLandingPage.css'
 
 export default function AuthLandingPage({ onLoginSuccess, colonyConfig }) {
   // Authentication Mode: 'mobile-otp' | 'password-login' | 'admin-login'
   const [authMethod, setAuthMethod] = useState('mobile-otp')
+  const [showTermsModal, setShowTermsModal] = useState(false)
 
   // Mobile OTP States
   const [phoneNumber, setPhoneNumber] = useState('')
@@ -140,10 +142,12 @@ export default function AuthLandingPage({ onLoginSuccess, colonyConfig }) {
 
   return (
     <div className="auth-landing-root">
-      {/* Background Ambience Elements */}
-      <div className="auth-glow-orb orb-1" />
-      <div className="auth-glow-orb orb-2" />
-      <div className="auth-mesh-grid" />
+      {/* Background Ambience Elements (Contained to prevent scroll instability) */}
+      <div className="auth-ambient-wrapper">
+        <div className="auth-glow-orb orb-1" />
+        <div className="auth-glow-orb orb-2" />
+        <div className="auth-mesh-grid" />
+      </div>
 
       {/* Top Floating Branding */}
       <header className="auth-landing-nav">
@@ -154,383 +158,388 @@ export default function AuthLandingPage({ onLoginSuccess, colonyConfig }) {
             <span className="auth-brand-tag">affinovas.online</span>
           </div>
         </div>
-        <div className="auth-nav-badge">
-          <span className="auth-pulse-dot" />
-          <span>Decentralized Ant & Grain Network</span>
-        </div>
       </header>
 
       {/* Centered Modern Auth Gateway (Clean, Non-Cluttered) */}
       <main className="auth-landing-container-clean">
         <div className="auth-header-clean">
-          <div className="auth-badge-clean">
-            <span>✨ AFFINOVAS COLONY ACCESS</span>
-          </div>
           <h1 className="auth-title-clean">
             Welcome to <span className="auth-gradient-text">Affinovas</span>
           </h1>
           <p className="auth-subtitle-clean">
-            Fast, secure access to your grains, cashback rewards, and colony network.
+            One Ecosystem. Endless Possibilities.
           </p>
         </div>
 
         <div className="auth-glass-card">
           {/* Header Switcher */}
-            <div className="auth-method-switcher">
-              <button
-                type="button"
-                className={`method-switch-btn ${authMethod === 'mobile-otp' ? 'active' : ''}`}
-                onClick={() => {
-                  setAuthMethod('mobile-otp')
-                  setError('')
-                }}
-              >
-                📱 Mobile OTP
-              </button>
-              <button
-                type="button"
-                className={`method-switch-btn ${authMethod === 'password-login' ? 'active' : ''}`}
-                onClick={() => {
-                  setAuthMethod('password-login')
-                  setError('')
-                }}
-              >
-                🔑 Password Login
-              </button>
-              <button
-                type="button"
-                className={`method-switch-btn ${authMethod === 'admin-login' ? 'active' : ''}`}
-                onClick={() => {
-                  setAuthMethod('admin-login')
-                  setError('')
-                }}
-              >
-                🛡️ Operator Desk
-              </button>
+          <div className="auth-method-switcher">
+            <button
+              type="button"
+              className={`method-switch-btn ${authMethod === 'mobile-otp' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthMethod('mobile-otp')
+                setError('')
+              }}
+            >
+              📱 Mobile OTP
+            </button>
+            <button
+              type="button"
+              className={`method-switch-btn ${authMethod === 'password-login' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthMethod('password-login')
+                setError('')
+              }}
+            >
+              🔑 Password Login
+            </button>
+            <button
+              type="button"
+              className={`method-switch-btn ${authMethod === 'admin-login' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthMethod('admin-login')
+                setError('')
+              }}
+            >
+              🛡️ Operator Desk
+            </button>
+          </div>
+
+          {/* Error Banner */}
+          {error && (
+            <div className="auth-error-banner">
+              <span>⚠️ {error}</span>
             </div>
+          )}
 
-            {/* Error Banner */}
-            {error && (
-              <div className="auth-error-banner">
-                <span>⚠️ {error}</span>
+          {/* FLOW 1: MOBILE OTP (PRIMARY) */}
+          {authMethod === 'mobile-otp' && (
+            <div className="mobile-otp-flow">
+              <div className="auth-form-header">
+                <h2>{otpStep === 'phone' ? 'Enter Mobile Number' : 'Verify Mobile OTP'}</h2>
+                <p>
+                  {otpStep === 'phone'
+                    ? 'We will send a 6-digit verification code to your phone.'
+                    : `Enter the 6-digit code sent to +91 ${phoneNumber}.`}
+                </p>
               </div>
-            )}
 
-            {/* FLOW 1: MOBILE OTP (PRIMARY) */}
-            {authMethod === 'mobile-otp' && (
-              <div className="mobile-otp-flow">
-                <div className="auth-form-header">
-                  <h2>{otpStep === 'phone' ? 'Enter Mobile Number' : 'Verify Mobile OTP'}</h2>
-                  <p>
-                    {otpStep === 'phone'
-                      ? 'We will send a 6-digit verification code to your phone.'
-                      : `Enter the 6-digit code sent to +91 ${phoneNumber}.`}
-                  </p>
-                </div>
-
-                {otpStep === 'phone' ? (
-                  <form onSubmit={handleSendOtp} className="auth-form-body">
-                    <div className="auth-input-group">
-                      <label htmlFor="auth-phone">Mobile Number</label>
-                      <div className="auth-input-wrap phone-input-wrap">
-                        <span className="phone-country-code">+91</span>
-                        <input
-                          id="auth-phone"
-                          type="tel"
-                          maxLength={10}
-                          placeholder="98765 43210"
-                          value={phoneNumber}
-                          onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                          required
-                          autoFocus
-                        />
-                      </div>
-                      <span className="input-hint">No password needed. An SMS OTP will be generated instantly.</span>
+              {otpStep === 'phone' ? (
+                <form onSubmit={handleSendOtp} className="auth-form-body">
+                  <div className="auth-input-group">
+                    <label htmlFor="auth-phone">Mobile Number</label>
+                    <div className="auth-input-wrap phone-input-wrap">
+                      <span className="phone-country-code">+91</span>
+                      <input
+                        id="auth-phone"
+                        type="tel"
+                        maxLength={10}
+                        placeholder="98765 43210"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        required
+                        autoFocus
+                      />
                     </div>
+                    <span className="input-hint">No password needed. An SMS OTP will be generated instantly.</span>
+                  </div>
 
-                    <button
-                      type="submit"
-                      className="auth-submit-btn"
-                      disabled={loading || phoneNumber.replace(/\D/g, '').length < 10}
-                    >
-                      {loading ? 'Sending OTP...' : 'Get 6-Digit OTP Code →'}
-                    </button>
-                  </form>
-                ) : (
-                  <form onSubmit={handleVerifyOtp} className="auth-form-body">
-                    {isNewUser && (
-                      <>
-                        <div className="new-user-welcome-chip">
-                          🎉 New Member Detected! Complete your quick profile:
-                        </div>
-
-                        <div className="auth-input-group">
-                          <label htmlFor="auth-new-name">Ant Handle / Your Name</label>
-                          <div className="auth-input-wrap">
-                            <span className="input-icon">🐜</span>
-                            <input
-                              id="auth-new-name"
-                              type="text"
-                              placeholder="e.g. Ant_Ramesh"
-                              value={antName}
-                              onChange={(e) => setAntName(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        <div className="auth-input-group">
-                          <div className="label-with-badge">
-                            <label htmlFor="auth-new-pwd">Set Account Password</label>
-                            <span className="ref-tag">Recommended</span>
-                          </div>
-                          <div className="auth-input-wrap">
-                            <span className="input-icon">🔒</span>
-                            <input
-                              id="auth-new-pwd"
-                              type={showNewUserPassword ? 'text' : 'password'}
-                              placeholder="Create a password (for quick login later)"
-                              value={newUserPassword}
-                              onChange={(e) => setNewUserPassword(e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="toggle-pwd-btn"
-                              onClick={() => setShowNewUserPassword(!showNewUserPassword)}
-                            >
-                              {showNewUserPassword ? '🙈' : '👁️'}
-                            </button>
-                          </div>
-                          <span className="input-hint">Set a password now to sign in directly without waiting for OTPs.</span>
-                        </div>
-
-                        <div className="auth-input-group">
-                          <div className="label-with-badge">
-                            <label htmlFor="auth-new-ref">Referral Code (Inviter Ant)</label>
-                            <span className="ref-tag">Optional</span>
-                          </div>
-                          <div className="auth-input-wrap">
-                            <span className="input-icon">🤝</span>
-                            <input
-                              id="auth-new-ref"
-                              type="text"
-                              placeholder="e.g. AFF-ADMIN"
-                              value={refCode}
-                              onChange={(e) => setRefCode(e.target.value)}
-                            />
-                          </div>
-                        </div>
-                      </>
-                    )}
-
-                    <div className="auth-input-group">
-                      <div className="label-with-badge">
-                        <label htmlFor="auth-otp">6-Digit Verification Code</label>
-                        <button
-                          type="button"
-                          className="change-phone-link"
-                          onClick={() => {
-                            setOtpStep('phone')
-                            setOtpCode('')
-                            setError('')
-                          }}
-                        >
-                          Change Number
-                        </button>
+                  <button
+                    type="submit"
+                    className="auth-submit-btn"
+                    disabled={loading || phoneNumber.replace(/\D/g, '').length < 10}
+                  >
+                    {loading ? 'Sending OTP...' : 'Get 6-Digit OTP Code →'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyOtp} className="auth-form-body">
+                  {isNewUser && (
+                    <>
+                      <div className="new-user-welcome-chip">
+                        🎉 New Member Detected! Complete your quick profile:
                       </div>
-                      <div className="auth-input-wrap">
-                        <span className="input-icon">🔑</span>
-                        <input
-                          id="auth-otp"
-                          type="text"
-                          maxLength={6}
-                          placeholder="123456"
-                          className="otp-code-input"
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          required
-                          autoFocus
-                        />
+
+                      <div className="auth-input-group">
+                        <label htmlFor="auth-new-name">Ant Handle / Your Name</label>
+                        <div className="auth-input-wrap">
+                          <span className="input-icon">🐜</span>
+                          <input
+                            id="auth-new-name"
+                            type="text"
+                            placeholder="e.g. Ant_Ramesh"
+                            value={antName}
+                            onChange={(e) => setAntName(e.target.value)}
+                            required
+                          />
+                        </div>
                       </div>
-                    </div>
 
-                    <button
-                      type="submit"
-                      className="auth-submit-btn"
-                      disabled={loading || otpCode.trim().length !== 6}
-                    >
-                      {loading
-                        ? 'Verifying...'
-                        : isNewUser
-                        ? `Join Colony & Start Harvesting (${entryFee} Grains) →`
-                        : 'Verify & Enter Colony →'}
-                    </button>
+                      <div className="auth-input-group">
+                        <div className="label-with-badge">
+                          <label htmlFor="auth-new-pwd">Set Account Password</label>
+                          <span className="ref-tag">Recommended</span>
+                        </div>
+                        <div className="auth-input-wrap">
+                          <span className="input-icon">🔒</span>
+                          <input
+                            id="auth-new-pwd"
+                            type={showNewUserPassword ? 'text' : 'password'}
+                            placeholder="Create a password (for quick login later)"
+                            value={newUserPassword}
+                            onChange={(e) => setNewUserPassword(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="toggle-pwd-btn"
+                            onClick={() => setShowNewUserPassword(!showNewUserPassword)}
+                          >
+                            {showNewUserPassword ? '🙈' : '👁️'}
+                          </button>
+                        </div>
+                        <span className="input-hint">Set a password now to sign in directly without waiting for OTPs.</span>
+                      </div>
 
-                    <div className="resend-otp-row">
-                      <span>Didn't receive the code?</span>
+                      <div className="auth-input-group">
+                        <div className="label-with-badge">
+                          <label htmlFor="auth-new-ref">Referral Code (Inviter Ant)</label>
+                          <span className="ref-tag">Optional</span>
+                        </div>
+                        <div className="auth-input-wrap">
+                          <span className="input-icon">🤝</span>
+                          <input
+                            id="auth-new-ref"
+                            type="text"
+                            placeholder="e.g. AFF-ADMIN"
+                            value={refCode}
+                            onChange={(e) => setRefCode(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="auth-input-group">
+                    <div className="label-with-badge">
+                      <label htmlFor="auth-otp">6-Digit Verification Code</label>
                       <button
                         type="button"
-                        onClick={handleSendOtp}
-                        disabled={loading}
-                        className="resend-link-btn"
+                        className="change-phone-link"
+                        onClick={() => {
+                          setOtpStep('phone')
+                          setOtpCode('')
+                          setError('')
+                        }}
                       >
-                        Resend OTP
+                        Change Number
                       </button>
                     </div>
-                  </form>
-                )}
-              </div>
-            )}
-
-            {/* FLOW 2: MEMBER PASSWORD LOGIN */}
-            {authMethod === 'password-login' && (
-              <div className="password-login-flow">
-                <div className="auth-form-header">
-                  <h2>🔑 Member Sign In</h2>
-                  <p>Log in directly with your registered mobile number or username and password.</p>
-                </div>
-
-                <form onSubmit={handleMemberPasswordLogin} className="auth-form-body">
-                  <div className="auth-input-group">
-                    <label htmlFor="auth-member-id">Mobile Number or Username</label>
                     <div className="auth-input-wrap">
-                      <span className="input-icon">🐜</span>
+                      <span className="input-icon">🔑</span>
                       <input
-                        id="auth-member-id"
+                        id="auth-otp"
                         type="text"
-                        placeholder="e.g. 9876543210 or Ant_Ramesh"
-                        value={loginIdentifier}
-                        onChange={(e) => setLoginIdentifier(e.target.value)}
+                        maxLength={6}
+                        placeholder="123456"
+                        className="otp-code-input"
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         required
                         autoFocus
                       />
                     </div>
                   </div>
 
-                  <div className="auth-input-group">
-                    <div className="label-with-badge">
-                      <label htmlFor="auth-member-pwd">Account Password</label>
-                      <button
-                        type="button"
-                        className="change-phone-link"
-                        onClick={() => {
-                          setAuthMethod('mobile-otp')
-                          setError('')
-                        }}
-                      >
-                        Use Mobile OTP instead
-                      </button>
-                    </div>
-                    <div className="auth-input-wrap">
-                      <span className="input-icon">🔒</span>
-                      <input
-                        id="auth-member-pwd"
-                        type={showMemberPassword ? 'text' : 'password'}
-                        placeholder="••••••••"
-                        value={memberPassword}
-                        onChange={(e) => setMemberPassword(e.target.value)}
-                        required
-                      />
-                      <button
-                        type="button"
-                        className="toggle-pwd-btn"
-                        onClick={() => setShowMemberPassword(!showMemberPassword)}
-                      >
-                        {showMemberPassword ? '🙈' : '👁️'}
-                      </button>
-                    </div>
-                  </div>
-
                   <button
                     type="submit"
                     className="auth-submit-btn"
-                    disabled={loading || !loginIdentifier.trim() || !memberPassword}
+                    disabled={loading || otpCode.trim().length !== 6}
                   >
-                    {loading ? 'Authenticating...' : 'Sign In to Colony →'}
+                    {loading
+                      ? 'Verifying...'
+                      : isNewUser
+                        ? `Join Colony & Start Harvesting (${entryFee} Grains) →`
+                        : 'Verify & Enter Colony →'}
                   </button>
 
                   <div className="resend-otp-row">
-                    <span>Don't have a password yet?</span>
+                    <span>Didn't receive the code?</span>
                     <button
                       type="button"
+                      onClick={handleSendOtp}
+                      disabled={loading}
+                      className="resend-link-btn"
+                    >
+                      Resend OTP
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* FLOW 2: MEMBER PASSWORD LOGIN */}
+          {authMethod === 'password-login' && (
+            <div className="password-login-flow">
+              <div className="auth-form-header">
+                <h2>🔑 Member Sign In</h2>
+                <p>Log in directly with your registered mobile number or username and password.</p>
+              </div>
+
+              <form onSubmit={handleMemberPasswordLogin} className="auth-form-body">
+                <div className="auth-input-group">
+                  <label htmlFor="auth-member-id">Mobile Number or Username</label>
+                  <div className="auth-input-wrap">
+                    <span className="input-icon">🐜</span>
+                    <input
+                      id="auth-member-id"
+                      type="text"
+                      placeholder="e.g. 9876543210 or Ant_Ramesh"
+                      value={loginIdentifier}
+                      onChange={(e) => setLoginIdentifier(e.target.value)}
+                      required
+                      autoFocus
+                    />
+                  </div>
+                </div>
+
+                <div className="auth-input-group">
+                  <div className="label-with-badge">
+                    <label htmlFor="auth-member-pwd">Account Password</label>
+                    <button
+                      type="button"
+                      className="change-phone-link"
                       onClick={() => {
                         setAuthMethod('mobile-otp')
                         setError('')
                       }}
-                      className="resend-link-btn"
                     >
-                      Sign In or Register with Mobile OTP
+                      Use Mobile OTP instead
                     </button>
                   </div>
-                </form>
-              </div>
-            )}
-
-            {/* FLOW 3: ADMIN / OPERATOR DESK */}
-            {authMethod === 'admin-login' && (
-              <div className="admin-login-flow">
-                <div className="auth-form-header">
-                  <h2>🛡️ Operator Admin Access</h2>
-                  <p>Master administrator console for payouts, member roster, and economics.</p>
+                  <div className="auth-input-wrap">
+                    <span className="input-icon">🔒</span>
+                    <input
+                      id="auth-member-pwd"
+                      type={showMemberPassword ? 'text' : 'password'}
+                      placeholder="••••••••"
+                      value={memberPassword}
+                      onChange={(e) => setMemberPassword(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="toggle-pwd-btn"
+                      onClick={() => setShowMemberPassword(!showMemberPassword)}
+                    >
+                      {showMemberPassword ? '🙈' : '👁️'}
+                    </button>
+                  </div>
                 </div>
 
-                <form onSubmit={handleAdminLogin} className="auth-form-body">
-                  <div className="auth-input-group">
-                    <label htmlFor="auth-admin-email">Admin Email</label>
-                    <div className="auth-input-wrap">
-                      <span className="input-icon">👑</span>
-                      <input
-                        id="auth-admin-email"
-                        type="email"
-                        placeholder="admin@affinovas.com"
-                        value={adminEmail}
-                        onChange={(e) => setAdminEmail(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
+                <button
+                  type="submit"
+                  className="auth-submit-btn"
+                  disabled={loading || !loginIdentifier.trim() || !memberPassword}
+                >
+                  {loading ? 'Authenticating...' : 'Sign In to Colony →'}
+                </button>
 
-                  <div className="auth-input-group">
-                    <label htmlFor="auth-admin-pwd">Admin Password</label>
-                    <div className="auth-input-wrap">
-                      <span className="input-icon">🔒</span>
-                      <input
-                        id="auth-admin-pwd"
-                        type={showAdminPassword ? 'text' : 'password'}
-                        placeholder="••••••••"
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        required
-                      />
-                      <button
-                        type="button"
-                        className="toggle-pwd-btn"
-                        onClick={() => setShowAdminPassword(!showAdminPassword)}
-                      >
-                        {showAdminPassword ? '🙈' : '👁️'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button type="submit" className="auth-submit-btn" disabled={loading}>
-                    {loading ? 'Authenticating...' : 'Access Admin Command Deck →'}
+                <div className="resend-otp-row">
+                  <span>Don't have a password yet?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMethod('mobile-otp')
+                      setError('')
+                    }}
+                    className="resend-link-btn"
+                  >
+                    Sign In or Register with Mobile OTP
                   </button>
-                </form>
-              </div>
-            )}
-
-            {/* Real Security Footer */}
-            <div className="auth-card-footer">
-              <span className="security-tag">🔒 End-to-End Encrypted Mobile Verification</span>
+                </div>
+              </form>
             </div>
+          )}
+
+          {/* FLOW 3: ADMIN / OPERATOR DESK */}
+          {authMethod === 'admin-login' && (
+            <div className="admin-login-flow">
+              <div className="auth-form-header">
+                <h2>🛡️ Operator Admin Access</h2>
+                <p>Master administrator console for payouts, member roster, and economics.</p>
+              </div>
+
+              <form onSubmit={handleAdminLogin} className="auth-form-body">
+                <div className="auth-input-group">
+                  <label htmlFor="auth-admin-email">Admin Email</label>
+                  <div className="auth-input-wrap">
+                    <span className="input-icon">👑</span>
+                    <input
+                      id="auth-admin-email"
+                      type="email"
+                      placeholder="admin@affinovas.com"
+                      value={adminEmail}
+                      onChange={(e) => setAdminEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="auth-input-group">
+                  <label htmlFor="auth-admin-pwd">Admin Password</label>
+                  <div className="auth-input-wrap">
+                    <span className="input-icon">🔒</span>
+                    <input
+                      id="auth-admin-pwd"
+                      type={showAdminPassword ? 'text' : 'password'}
+                      placeholder="••••••••"
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="toggle-pwd-btn"
+                      onClick={() => setShowAdminPassword(!showAdminPassword)}
+                    >
+                      {showAdminPassword ? '🙈' : '👁️'}
+                    </button>
+                  </div>
+                </div>
+
+                <button type="submit" className="auth-submit-btn" disabled={loading}>
+                  {loading ? 'Authenticating...' : 'Access Admin Command Deck →'}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Real Security Footer */}
+          <div className="auth-card-footer">
+            <span className="security-tag">🔒 End-to-End Encrypted Verification</span>
           </div>
-        </main>
+        </div>
+      </main>
 
       {/* Footer Branding Strip */}
       <footer className="auth-landing-footer">
         <span>© 2026 Affinovas Ecosystem. All rights reserved.</span>
-        <span>Secured with .NET Clean Architecture & Decentralized Grains Vault</span>
+        <button
+          type="button"
+          className="auth-terms-btn"
+          onClick={() => setShowTermsModal(true)}
+        >
+          Terms & Conditions apply
+        </button>
       </footer>
+
+      {/* Terms & Conditions Legal / Disclaimer Modal */}
+      <TermsModal
+        isOpen={showTermsModal}
+        onClose={() => setShowTermsModal(false)}
+      />
     </div>
   )
 }

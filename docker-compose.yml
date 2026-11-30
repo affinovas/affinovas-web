@@ -1,0 +1,38 @@
+services:
+  backend:
+    build:
+      context: ./BE
+      dockerfile: Dockerfile
+    container_name: affinovas-api
+    restart: unless-stopped
+    ports:
+      - "5267:5267"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:5267
+      - ConnectionStrings__DefaultConnection=Data Source=/app/data/affinovas.db
+    volumes:
+      - affinovas_db_data:/app/data
+    networks:
+      - affinovas_network
+
+  frontend:
+    build:
+      context: ./FE
+      dockerfile: Dockerfile
+    container_name: affinovas-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - affinovas_network
+
+volumes:
+  affinovas_db_data:
+    driver: local
+
+networks:
+  affinovas_network:
+    driver: bridge

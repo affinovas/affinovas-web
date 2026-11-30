@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS = {
   registrationsOpen: true
 }
 
-export default function AdminDashboard({ onExitAdmin, onSettingsUpdated, onMerchantsUpdated }) {
+export default function AdminDashboard({ currentUser, onExitAdmin, onSettingsUpdated, onMerchantsUpdated, onAccessConfigUpdated }) {
   const [activeTab, setActiveTab] = useState('withdrawals')
   const [overview, setOverview] = useState(DEFAULT_OVERVIEW)
   const [members, setMembers] = useState([])
@@ -36,6 +36,166 @@ export default function AdminDashboard({ onExitAdmin, onSettingsUpdated, onMerch
   const [searchMember, setSearchMember] = useState('')
   const [loading, setLoading] = useState(false)
   const [promptConfig, setPromptConfig] = useState(null)
+
+  // Master Administrator Access Check (MIPS Architecture: strictly integer UserType = 0)
+  const currentUserType = Number(currentUser?.userType ?? (currentUser?.role === 'superadmin' ? 0 : currentUser?.role === 'admin' ? 1 : currentUser?.role === 'manager' ? 2 : 3))
+  const isMasterAdmin = currentUserType === 0
+
+  // MIPS Framework Module & UserType Definitions
+  const MIPS_MODULE_COLUMNS = [
+    { key: 'colony', title: '🐜 Colony Tree', tag: 'Core Hub' },
+    { key: 'cashback', title: '🛍️ Cashback', tag: 'Deals' },
+    { key: 'vault', title: '💎 Vault & Wallet', tag: 'Payouts' },
+    { key: 'admin_payouts', title: '💸 Payout Desk', tag: 'Clearance' },
+    { key: 'admin_members', title: '👥 Member Roster', tag: 'Directory' },
+    { key: 'admin_merchants', title: '🏬 Merchant Rates', tag: 'Partners' },
+    { key: 'admin_economics', title: '⚙️ Colony Rules', tag: 'Formulas' },
+    { key: 'admin_access', title: '🔐 Master Access', tag: 'Security' }
+  ]
+
+  const MIPS_USER_TYPES = [
+    {
+      id: 0,
+      name: 'SuperAdmin (Master)',
+      icon: '👑',
+      sub: 'Root System Owner (UserType = 0)',
+      color: '#064e3b',
+      badgeClass: 'superadmin'
+    },
+    {
+      id: 1,
+      name: 'Admin (Operator)',
+      icon: '🛡️',
+      sub: 'Standard Admin Desk (UserType = 1)',
+      color: '#047857',
+      badgeClass: 'admin'
+    },
+    {
+      id: 2,
+      name: 'Manager (Supervisor)',
+      icon: '👔',
+      sub: 'Operations Support (UserType = 2)',
+      color: '#0284c7',
+      badgeClass: 'manager'
+    },
+    {
+      id: 3,
+      name: 'Member (Standard Ant)',
+      icon: '🐜',
+      sub: 'Default on Signup (UserType = 3)',
+      color: '#b45309',
+      badgeClass: 'member'
+    }
+  ]
+
+  // Access Control & Role Permissions State
+  const [accessConfig, setAccessConfig] = useState(() => apiService.getAccessControlSettings())
+  const [searchAccessUser, setSearchAccessUser] = useState('')
+
+  // Handle UserType Matrix Cell Toggle (Allowed vs Denied)
+  const handleToggleUserTypeModule = (uTypeId, moduleKey) => {
+    if (uTypeId === 0) {
+      toast.info('Root SuperAdmin (UserType = 0) retains permanent full system access.', 'Root Protected')
+      return
+    }
+
+    const currentPerms = accessConfig.userTypeMatrix?.[uTypeId] || accessConfig.userTypeMatrix?.[String(uTypeId)] || []
+    const nextPerms = currentPerms.includes(moduleKey)
+      ? currentPerms.filter((k) => k !== moduleKey)
+      : [...currentPerms, moduleKey]
+
+    const updatedConfig = {
+      ...accessConfig,
+      userTypeMatrix: {
+        ...accessConfig.userTypeMatrix,
+        [uTypeId]: nextPerms
+      }
+    }
+
+    setAccessConfig(updatedConfig)
+    apiService.updateAccessControlSettings(updatedConfig)
+    onAccessConfigUpdated?.(updatedConfig)
+
+    const modDef = MIPS_MODULE_COLUMNS.find((m) => m.key === moduleKey)
+    const isGranted = nextPerms.includes(moduleKey)
+    if (isGranted) {
+      toast.success(`UserType ${uTypeId} granted access to ${modDef?.title || moduleKey}`, 'Entitlement Granted')
+    } else {
+      toast.warning(`UserType ${uTypeId} restricted from ${modDef?.title || moduleKey}`, 'Entitlement Revoked')
+    }
+  }
+
+  // Handle Reset UserType Matrix to MIPS Defaults
+  const handleResetUserTypeMatrix = () => {
+    const defaultMatrix = {
+      0: ['colony', 'cashback', 'vault', 'admin_payouts', 'admin_members', 'admin_merchants', 'admin_economics', 'admin_access'],
+      1: ['colony', 'cashback', 'vault', 'admin_payouts', 'admin_members', 'admin_merchants', 'admin_economics'],
+      2: ['colony', 'cashback', 'admin_payouts', 'admin_members'],
+      3: ['colony', 'cashback', 'vault']
+    }
+    const updatedConfig = {
+      ...accessConfig,
+      userTypeMatrix: defaultMatrix
+    }
+    setAccessConfig(updatedConfig)
+    apiService.updateAccessControlSettings(updatedConfig)
+    onAccessConfigUpdated?.(updatedConfig)
+    toast.success('Restored standard MIPS default authorization matrix.', 'Matrix Reset')
+  }
+
+  // Handle User Assignment by Numeric UserType ID (0, 1, 2, 3)
+  const handleUserTypeChange = async (userId, newUserType) => {
+    try {
+      const numType = Number(newUserType)
+      const res = await apiService.updateUserRole(userId, numType)
+      setMembers((prev) =>
+        prev.map((m) => (m.id === userId ? { ...m, userType: res.userType, role: res.role } : m))
+      )
+      toast.success(`Assigned UserType ${numType} (${res.role.toUpperCase()}) successfully.`, 'User Entitlements Updated')
+    } catch (err) {
+      toast.error(err.message || 'Failed to update user type', 'Error')
+    }
+  }
+
+  // Handle Global Emergency Module Lockdown / Maintenance
+  const handleToggleGlobalLock = (moduleKey) => {
+    const nextLocked = !accessConfig.globalLockdowns?.[moduleKey]
+    const updated = {
+      ...accessConfig,
+      globalLockdowns: {
+        ...accessConfig.globalLockdowns,
+        [moduleKey]: nextLocked
+      }
+    }
+    setAccessConfig(updated)
+    apiService.updateAccessControlSettings(updated)
+    if (nextLocked) {
+      toast.warning(`Emergency restriction applied to ${moduleKey.toUpperCase()}`, 'Module Restricted')
+    } else {
+      toast.success(`${moduleKey.toUpperCase()} restored to normal active status.`, 'Module Restored')
+    }
+  }
+
+  // Handle User Module Permission Toggle
+  const handleToggleUserModule = async (user, moduleKey) => {
+    const currentPerms = user.customPermissions ||
+      accessConfig.roleDefaults?.[user.role?.toLowerCase()] ||
+      ['colony', 'cashback', 'vault']
+
+    const nextPerms = currentPerms.includes(moduleKey)
+      ? currentPerms.filter((k) => k !== moduleKey)
+      : [...currentPerms, moduleKey]
+
+    try {
+      await apiService.updateUserPermissions(user.id, nextPerms)
+      setMembers((prev) =>
+        prev.map((m) => (m.id === user.id ? { ...m, customPermissions: nextPerms } : m))
+      )
+      toast.success(`Updated module access for ${user.name}`, 'Permissions Saved')
+    } catch (err) {
+      toast.error(err.message || 'Failed to update permissions', 'Error')
+    }
+  }
 
   useEffect(() => {
     loadAllData()
@@ -299,6 +459,16 @@ export default function AdminDashboard({ onExitAdmin, onSettingsUpdated, onMerch
         >
           ⚙️ Colony Economics & Formula Rules
         </button>
+        {isMasterAdmin && (
+          <button
+            id="admin-tab-access"
+            type="button"
+            className={`admin-tab-btn master-access-tab-btn ${activeTab === 'access' ? 'active' : ''}`}
+            onClick={() => setActiveTab('access')}
+          >
+            🔐 Master Access & Permissions
+          </button>
+        )}
       </div>
 
       {/* ======================================================== */}
@@ -668,6 +838,318 @@ export default function AdminDashboard({ onExitAdmin, onSettingsUpdated, onMerch
             </button>
           </form>
         </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* SUB-TAB 5: MASTER ACCESS CONTROL & PERMISSIONS (MIPS)    */}
+      {/* ======================================================== */}
+      {activeTab === 'access' && (
+        isMasterAdmin ? (
+          <div className="admin-access-control-view">
+            {/* Master Security Header Card */}
+            <div className="access-master-banner">
+              <div className="access-banner-badge">
+                <span className="access-badge-shield">🛡️</span>
+                <div>
+                  <h3 className="access-banner-title">
+                    Master Administrator Access Control & Rights Matrix
+                  </h3>
+                  <p className="access-banner-sub">
+                    Enterprise RBAC Security Engine (MIPS Architecture). Control operator roles, grant or restrict module entitlements, and enforce system-wide emergency lockdowns.
+                  </p>
+                </div>
+              </div>
+              <div className="access-session-tag">
+                <span className="auth-pulse-dot" />
+                <span>Master Admin: <strong>{currentUser?.email || 'admin@affinovas.com'}</strong></span>
+              </div>
+            </div>
+
+            {/* SECTION 1: SYSTEM-WIDE MODULE EMERGENCY KILL-SWITCHES */}
+            <div className="access-section-card">
+              <div className="access-card-head">
+                <div>
+                  <h4>🚨 Global Module Access & Emergency Kill-Switches</h4>
+                  <p>Instantly restrict or restore access to primary ecosystem modules for all non-root users.</p>
+                </div>
+              </div>
+
+              <div className="access-switches-grid">
+                {[
+                  { key: 'colony', label: '🐜 Ants & Grains Colony Network', desc: 'Allows members to view network tree, invite ants, and harvest grains.' },
+                  { key: 'cashback', label: '💸 Cashback & Merchant Deals', desc: 'Allows members to click affiliate merchants and accumulate cashback.' },
+                  { key: 'vault', label: '🏦 Vault & Banking UPI Withdrawals', desc: 'Allows members to submit and process INR bank withdrawal requests.' },
+                  { key: 'registrations', label: '📝 New User Registrations', desc: 'Controls whether new phone numbers can sign up into the colony.' }
+                ].map((item) => {
+                  const isLocked = accessConfig.globalLockdowns?.[item.key]
+                  return (
+                    <div key={item.key} className={`access-switch-card ${isLocked ? 'locked' : 'active'}`}>
+                      <div className="access-switch-info">
+                        <strong>{item.label}</strong>
+                        <span>{item.desc}</span>
+                      </div>
+                      <div className="access-switch-action">
+                        <button
+                          type="button"
+                          className={`switch-toggle-btn ${isLocked ? 'is-locked' : 'is-active'}`}
+                          onClick={() => handleToggleGlobalLock(item.key)}
+                        >
+                          {isLocked ? '⛔ Locked / Maintenance' : '✓ Active & Normal'}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* SECTION 2: INTERACTIVE USERTYPE PERMISSION MATRIX TABLE (MIPS FRAMEWORK) */}
+            <div className="access-section-card">
+              <div className="access-card-head" style={{ flexWrap: 'wrap', gap: '1rem', justifyContent: 'space-between' }}>
+                <div>
+                  <h4>📊 MIPS UserType Access Control Table & Entitlement Matrix</h4>
+                  <p>Configure which specific UserType IDs (0, 1, 2, 3) can see respected tabs and operational modules. Changes update live immediately.</p>
+                </div>
+                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="matrix-live-sync-pill">⚡ Live Session Sync</span>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-refresh"
+                    style={{ padding: '0.45rem 0.9rem', fontSize: '0.78rem' }}
+                    onClick={handleResetUserTypeMatrix}
+                    title="Reset all userTypes to standard MIPS factory entitlements"
+                  >
+                    🔄 Reset MIPS Defaults
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-card" style={{ overflowX: 'auto' }}>
+                <table className="styled-table access-matrix-table">
+                  <thead>
+                    <tr>
+                      <th style={{ minWidth: '220px' }}>UserType Category (MIPS ID)</th>
+                      {MIPS_MODULE_COLUMNS.map((mod) => (
+                        <th key={mod.key} style={{ minWidth: '110px', textAlign: 'center' }}>
+                          <span style={{ display: 'block', fontSize: '0.78rem' }}>{mod.title}</span>
+                          <span style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 500 }}>{mod.tag}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {MIPS_USER_TYPES.map((uTypeObj) => {
+                      const isRoot = uTypeObj.id === 0
+                      const activePerms = isRoot
+                        ? MIPS_MODULE_COLUMNS.map((m) => m.key)
+                        : accessConfig.userTypeMatrix?.[uTypeObj.id] || accessConfig.userTypeMatrix?.[String(uTypeObj.id)] || []
+
+                      return (
+                        <tr key={uTypeObj.id}>
+                          <td>
+                            <div className="matrix-type-header">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <strong style={{ color: uTypeObj.color, fontSize: '0.92rem' }}>
+                                  {uTypeObj.icon} {uTypeObj.name}
+                                </strong>
+                                <span className={`matrix-type-id-pill ${uTypeObj.badgeClass}`}>
+                                  UserType = {uTypeObj.id}
+                                </span>
+                              </div>
+                              <span className="matrix-role-sub">{uTypeObj.sub}</span>
+                            </div>
+                          </td>
+                          {MIPS_MODULE_COLUMNS.map((mod) => {
+                            const isGranted = activePerms.includes(mod.key)
+                            return (
+                              <td key={mod.key} style={{ textAlign: 'center' }}>
+                                {isRoot ? (
+                                  <span className="perm-grant special" title="Root Administrator retains permanent ecosystem access">
+                                    👑 Root Full
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className={`perm-matrix-btn ${isGranted ? 'granted' : 'denied'}`}
+                                    onClick={() => handleToggleUserTypeModule(uTypeObj.id, mod.key)}
+                                    title={`Click to ${isGranted ? 'Revoke' : 'Grant'} ${mod.title} for UserType = ${uTypeObj.id}`}
+                                  >
+                                    {isGranted ? '✓ Allowed' : '✕ Denied'}
+                                  </button>
+                                )}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* SECTION 3: USER & OPERATOR ACCESS RIGHTS & RESTRICTIONS */}
+            <div className="access-section-card">
+              <div className="access-card-head" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+                <div>
+                  <h4>👥 User Accounts & MIPS UserType Assignment</h4>
+                  <p>Assign numeric UserType IDs (0, 1, 2, 3), suspend access, or manage individual account overrides.</p>
+                </div>
+                <div className="admin-search-wrap">
+                  <input
+                    type="text"
+                    placeholder="Search by name, phone, or referral code..."
+                    value={searchAccessUser}
+                    onChange={(e) => setSearchAccessUser(e.target.value)}
+                    className="admin-search-input"
+                  />
+                </div>
+              </div>
+
+              <div className="table-card">
+                <table className="styled-table">
+                  <thead>
+                    <tr>
+                      <th>Account Holder</th>
+                      <th>UserType ID</th>
+                      <th>Assigned UserType (MIPS)</th>
+                      <th>Account Status</th>
+                      <th>Module Entitlements</th>
+                      <th>Direct Access Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {members
+                      .filter(
+                        (m) =>
+                          !searchAccessUser ||
+                          m.name?.toLowerCase().includes(searchAccessUser.toLowerCase()) ||
+                          m.email?.toLowerCase().includes(searchAccessUser.toLowerCase()) ||
+                          m.phoneNumber?.includes(searchAccessUser) ||
+                          m.referralCode?.toLowerCase().includes(searchAccessUser.toLowerCase())
+                      )
+                      .map((user) => {
+                        const uType = Number(user.userType ?? (user.role === 'superadmin' ? 0 : user.role === 'admin' ? 1 : user.role === 'manager' ? 2 : 3))
+                        const isThisUserMaster = uType === 0
+                        const userPerms = user.customPermissions ||
+                          accessConfig.userTypeMatrix?.[uType] ||
+                          accessConfig.userTypeMatrix?.[String(uType)] ||
+                          ['colony', 'cashback', 'vault']
+
+                        return (
+                          <tr key={user.id}>
+                            <td>
+                              <strong style={{ color: 'var(--text-dark)' }}>{user.name}</strong>
+                              <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                {user.phoneNumber || user.email || 'Registered Ant'}
+                              </span>
+                              <span style={{ display: 'block', fontSize: '0.72rem', color: '#047857', fontWeight: 600 }}>
+                                Ref: {user.referralCode}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className="growth-badge"
+                                style={{
+                                  background: isThisUserMaster ? '#fef3c7' : uType === 1 ? '#ecfdf5' : uType === 2 ? '#e0f2fe' : '#f1f5f9',
+                                  borderColor: isThisUserMaster ? '#f59e0b' : uType === 1 ? '#10b981' : uType === 2 ? '#0284c7' : '#cbd5e1',
+                                  color: isThisUserMaster ? '#b45309' : uType === 1 ? '#064e3b' : uType === 2 ? '#0369a1' : '#475569',
+                                  fontWeight: 800
+                                }}
+                              >
+                                {isThisUserMaster
+                                  ? '👑 UserType = 0 (Master)'
+                                  : uType === 1
+                                  ? '🛡️ UserType = 1 (Admin)'
+                                  : uType === 2
+                                  ? '👔 UserType = 2 (Manager)'
+                                  : '🐜 UserType = 3 (Member)'}
+                              </span>
+                            </td>
+                            <td>
+                              {isThisUserMaster ? (
+                                <span style={{ fontSize: '0.8rem', color: '#b45309', fontWeight: 700 }}>Root Master</span>
+                              ) : (
+                                <select
+                                  value={uType}
+                                  onChange={(e) => handleUserTypeChange(user.id, Number(e.target.value))}
+                                  className="access-role-select"
+                                >
+                                  <option value={3}>🐜 UserType = 3 (Member - Default)</option>
+                                  <option value={2}>👔 UserType = 2 (Manager Supervisor)</option>
+                                  <option value={1}>🛡️ UserType = 1 (Admin Operator)</option>
+                                </select>
+                              )}
+                            </td>
+                            <td>
+                              {user.isActive ? (
+                                <span style={{ color: '#047857', fontWeight: 800, fontSize: '0.82rem' }}>● Active</span>
+                              ) : (
+                                <span style={{ color: '#dc2626', fontWeight: 800, fontSize: '0.82rem' }}>● Suspended</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className="access-module-pills">
+                                {[
+                                  { key: 'colony', label: 'Colony' },
+                                  { key: 'cashback', label: 'Cashback' },
+                                  { key: 'vault', label: 'Vault' },
+                                  { key: 'admin_payouts', label: 'Payouts' },
+                                  { key: 'admin_members', label: 'Roster' }
+                                ].map((mod) => {
+                                  const hasMod = userPerms.includes(mod.key)
+                                  return (
+                                    <button
+                                      key={mod.key}
+                                      type="button"
+                                      disabled={isThisUserMaster}
+                                      className={`mod-perm-pill ${hasMod ? 'granted' : 'restricted'}`}
+                                      onClick={() => handleToggleUserModule(user, mod.key)}
+                                      title={`Click to ${hasMod ? 'Restrict' : 'Grant'} ${mod.label}`}
+                                    >
+                                      {hasMod ? `✓ ${mod.label}` : `✕ ${mod.label}`}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </td>
+                            <td>
+                              {!isThisUserMaster && (
+                                <button
+                                  type="button"
+                                  className={`admin-btn ${user.isActive ? 'admin-btn-reject' : 'admin-btn-approve'}`}
+                                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                                  onClick={() => handleToggleMember(user.id, user.name)}
+                                >
+                                  {user.isActive ? 'Block Access' : 'Restore Access'}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="access-denied-container">
+            <div className="access-denied-card">
+              <span style={{ fontSize: '3rem' }}>🚫</span>
+              <h3>Master Administrator Privileges Required</h3>
+              <p>This access configuration console is restricted strictly to the primary Master Administrator (admin@affinovas.com).</p>
+              <button
+                type="button"
+                className="admin-tab-btn"
+                onClick={() => setActiveTab('withdrawals')}
+                style={{ marginTop: '1rem' }}
+              >
+                Return to Payout Desk
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       {/* Custom Prompt & Confirmation Modal */}

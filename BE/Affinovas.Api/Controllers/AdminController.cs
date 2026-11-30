@@ -77,7 +77,8 @@ public class AdminController : ControllerBase
             u.Id,
             Name = $"{u.FirstName} {u.LastName}".Trim(),
             u.Email,
-            Role = u.Role.ToString(),
+            UserType = (int)u.Role,
+            Role = u.Role.ToString().ToLower(),
             u.ReferralCode,
             u.ReferredBy,
             u.GrainsBalance,
@@ -142,6 +143,22 @@ public class AdminController : ControllerBase
         });
     }
 
+    [HttpPost("members/{id}/role")]
+    public async Task<IActionResult> UpdateUserRole(Guid id, [FromBody] UpdateRoleDto dto)
+    {
+        var user = await _userRepository.GetByIdAsync(id);
+        if (user == null) return NotFound(new { message = "User not found." });
+
+        if (Enum.TryParse<UserRole>(dto.Role, true, out var parsedRole))
+        {
+            user.Role = parsedRole;
+            await _userRepository.UpdateAsync(user);
+            return Ok(new { success = true, role = user.Role.ToString(), message = $"Updated role for {user.FirstName} to {user.Role}." });
+        }
+
+        return BadRequest(new { message = "Invalid role specified." });
+    }
+
     [HttpGet("merchants")]
     public IActionResult GetMerchants() => Ok(_merchants);
 
@@ -175,3 +192,4 @@ public class AdminController : ControllerBase
 public record ProcessWithdrawalDto(bool Approved, string? UtrNumber, string? Note);
 public record UpdateMerchantDto(decimal? CashbackRate, bool? IsActive);
 public record UpdateSettingsDto(int? EntryFeeGrains, int? DirectBonusGrains, int? LevelExpansionMultiplier, bool? RegistrationsOpen);
+public record UpdateRoleDto(string Role);

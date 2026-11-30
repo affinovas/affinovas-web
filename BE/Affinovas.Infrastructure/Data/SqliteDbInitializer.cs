@@ -51,6 +51,38 @@ public class SqliteDbInitializer
                 IsUsed INTEGER NOT NULL DEFAULT 0,
                 CreatedAtUtc TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ColonyTransactions (
+                Id TEXT PRIMARY KEY,
+                UserId TEXT NOT NULL,
+                Description TEXT NOT NULL,
+                Category TEXT NOT NULL,
+                Amount REAL NOT NULL,
+                IsGrains INTEGER NOT NULL DEFAULT 1,
+                IsNegative INTEGER NOT NULL DEFAULT 0,
+                Status TEXT NOT NULL DEFAULT 'Settled',
+                CreatedAtUtc TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS CashbackPostbacks (
+                Id TEXT PRIMARY KEY,
+                OrderId TEXT NOT NULL,
+                UserId TEXT NOT NULL,
+                UserEmail TEXT NOT NULL DEFAULT '',
+                MerchantName TEXT NOT NULL,
+                OrderAmount REAL NOT NULL,
+                CashbackRate REAL NOT NULL,
+                CashbackAmount REAL NOT NULL,
+                Status TEXT NOT NULL DEFAULT 'Pending',
+                ExternalNetwork TEXT,
+                CreatedAtUtc TEXT NOT NULL,
+                SettledAtUtc TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS IX_Users_ReferralCode ON Users(ReferralCode);
+            CREATE INDEX IF NOT EXISTS IX_Users_ReferredBy ON Users(ReferredBy);
+            CREATE INDEX IF NOT EXISTS IX_Transactions_UserId ON ColonyTransactions(UserId);
+            CREATE INDEX IF NOT EXISTS IX_Postbacks_OrderId ON CashbackPostbacks(OrderId);
         ");
 
         // Ensure PhoneNumber column exists if table was previously created
@@ -80,7 +112,7 @@ public class SqliteDbInitializer
                 PasswordHash = _passwordHasher.HashPassword("admin123"),
                 FirstName = "Affinovas",
                 LastName = "Admin",
-                Role = UserRole.Admin,
+                Role = UserRole.SuperAdmin, // UserType = 0 (Master Admin)
                 ReferralCode = "AFF-ADMIN",
                 GrainsBalance = 0,
                 CashbackBalance = 0.00m,

@@ -1,0 +1,41 @@
+{
+  "name": "Affinovas Super-App",
+  "short_name": "Affinovas",
+  "description": "Unified Digital Super-App: 5× Colony Matrix Referrals, Real-World Cashback & Decentralized Vault",
+  "start_url": "/?pwa=true",
+  "display": "standalone",
+  "background_color": "#064e3b",
+  "theme_color": "#064e3b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ants & Grains Colony",
+      "short_name": "Colony",
+      "description": "View 10-level matrix downlines and harvest grains",
+      "url": "/?tab=colony",
+      "icons": [{ "src": "/favicon.svg", "sizes": "96x96" }]
+    },
+    {
+      "name": "Cashback & Deals",
+      "short_name": "Cashback",
+      "description": "Earn shopping cashback and rewards",
+      "url": "/?tab=cashback",
+      "icons": [{ "src": "/favicon.svg", "sizes": "96x96" }]
+    },
+    {
+      "name": "Member Vault",
+      "short_name": "Vault",
+      "description": "Check grain balances and instant UPI withdrawals",
+      "url": "/?tab=vault",
+      "icons": [{ "src": "/favicon.svg", "sizes": "96x96" }]
+    }
+  ]
+}

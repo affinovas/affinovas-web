@@ -17,15 +17,18 @@ public class AuthController : ControllerBase
     private readonly IConfiguration _configuration;
     private readonly IUserRepository _userRepository;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly IColonyMatrixService _colonyMatrixService;
 
     public AuthController(
         IConfiguration configuration,
         IUserRepository userRepository,
-        IPasswordHasher passwordHasher)
+        IPasswordHasher passwordHasher,
+        IColonyMatrixService colonyMatrixService)
     {
         _configuration = configuration;
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
+        _colonyMatrixService = colonyMatrixService;
     }
 
     [HttpPost("login")]
@@ -80,6 +83,7 @@ public class AuthController : ControllerBase
                 user.Id,
                 user.Email,
                 Name = $"{user.FirstName} {user.LastName}".Trim(),
+                UserType = (int)user.Role,
                 Role = user.Role.ToString().ToLower(),
                 user.ReferralCode,
                 user.GrainsBalance,
@@ -133,6 +137,12 @@ public class AuthController : ControllerBase
 
         await _userRepository.CreateAsync(newUser);
 
+        // Automate Matrix Downline Linking, Direct Sponsor Bonus (+20 Grains), and Milestone Triggers
+        if (!string.IsNullOrWhiteSpace(request.ReferralCode))
+        {
+            await _colonyMatrixService.ProcessNewReferralAsync(newUser, request.ReferralCode);
+        }
+
         var token = GenerateJwtToken(newUser);
         return Ok(new
         {
@@ -142,6 +152,7 @@ public class AuthController : ControllerBase
                 newUser.Id,
                 newUser.Email,
                 Name = $"{newUser.FirstName} {newUser.LastName}".Trim(),
+                UserType = (int)newUser.Role,
                 Role = newUser.Role.ToString().ToLower(),
                 newUser.ReferralCode,
                 newUser.GrainsBalance,
@@ -252,6 +263,12 @@ public class AuthController : ControllerBase
             };
 
             await _userRepository.CreateAsync(user);
+
+            // Automate Matrix Downline Linking, Direct Sponsor Bonus (+20 Grains), and Milestone Triggers
+            if (!string.IsNullOrWhiteSpace(request.ReferralCode))
+            {
+                await _colonyMatrixService.ProcessNewReferralAsync(user, request.ReferralCode);
+            }
         }
 
         if (!user.IsActive)
@@ -269,6 +286,7 @@ public class AuthController : ControllerBase
                 user.Email,
                 user.PhoneNumber,
                 Name = $"{user.FirstName} {user.LastName}".Trim(),
+                UserType = (int)user.Role,
                 Role = user.Role.ToString().ToLower(),
                 user.ReferralCode,
                 user.GrainsBalance,
@@ -289,6 +307,7 @@ public class AuthController : ControllerBase
             u.Id,
             u.Email,
             Name = $"{u.FirstName} {u.LastName}".Trim(),
+            UserType = (int)u.Role,
             Role = u.Role.ToString().ToLower(),
             u.ReferralCode,
             u.GrainsBalance,

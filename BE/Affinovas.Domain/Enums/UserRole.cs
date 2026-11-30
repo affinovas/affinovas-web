@@ -2,7 +2,8 @@ namespace Affinovas.Domain.Enums;
 
 public enum UserRole
 {
-    Member = 1,
-    Admin = 2,
-    SuperAdmin = 3
+    SuperAdmin = 0, // Master Administrator
+    Admin = 1,      // Operator Administrator
+    Manager = 2,    // Supervisor / Operations Manager
+    Member = 3      // Standard Colony Member
 }

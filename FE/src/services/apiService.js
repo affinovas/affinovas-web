@@ -33,6 +33,14 @@ function isNetworkError(err) {
   )
 }
 
+// Specific integer UserType IDs (MIPS Access Control Architecture)
+export const USER_TYPES = {
+  SUPER_ADMIN: 0, // Master Administrator
+  ADMIN: 1,       // Operator Administrator
+  MANAGER: 2,     // Operations Manager / Supervisor
+  MEMBER: 3       // Standard Colony Member
+}
+
 // Pre-seeded Demo Data for Standalone / Client Execution (Production-Ready Clean Defaults)
 const INITIAL_USERS = [
   {
@@ -41,7 +49,8 @@ const INITIAL_USERS = [
     phoneNumber: '+919999999999',
     password: 'admin123',
     name: 'Affinovas Admin',
-    role: 'admin',
+    userType: 0, // 0 = Master Administrator
+    role: 'superadmin',
     referralCode: 'AFF-ADMIN',
     referredBy: null,
     grainsBalance: 0,
@@ -227,6 +236,7 @@ export const apiService = {
         phoneNumber: `+91${clean.slice(-10)}`,
         password: password ? password.trim() : '',
         name: rawName,
+        userType: 3, // 3 = Member (Assigned upon creation)
         role: 'member',
         referralCode: refCode,
         referredBy: effectiveRef,
@@ -310,7 +320,10 @@ export const apiService = {
         email: found.email,
         phoneNumber: found.phoneNumber,
         name: found.name,
-        role: found.role,
+        role: found.email?.toLowerCase() === 'admin@affinovas.com' ? 'superadmin' : found.role,
+        userType: found.email?.toLowerCase() === 'admin@affinovas.com'
+          ? 0
+          : (found.userType !== undefined ? Number(found.userType) : (found.role === 'superadmin' ? 0 : found.role === 'admin' ? 1 : found.role === 'manager' ? 2 : 3)),
         referralCode: found.referralCode,
         grainsBalance: found.grainsBalance,
         cashbackBalance: found.cashbackBalance,
@@ -364,6 +377,7 @@ export const apiService = {
       email,
       password,
       name: cleanName,
+      userType: 3, // 3 = Member (Assigned upon creation)
       role: 'member',
       referralCode: refCode,
       referredBy: referralCode || 'AFF-ADMIN',
@@ -391,7 +405,17 @@ export const apiService = {
   getCurrentUser() {
     try {
       const raw = localStorage.getItem('affinovas_current_user')
-      return raw ? JSON.parse(raw) : null
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (parsed) {
+        if (parsed.email?.toLowerCase() === 'admin@affinovas.com' || parsed.role === 'superadmin') {
+          parsed.userType = 0
+          parsed.role = 'superadmin'
+        } else if (parsed.userType === undefined) {
+          parsed.userType = parsed.role === 'admin' ? 1 : parsed.role === 'manager' ? 2 : 3
+        }
+      }
+      return parsed
     } catch {
       return null
     }
@@ -403,17 +427,82 @@ export const apiService = {
   },
 
   // Member Actions
-  async requestWithdrawal({ userId, userEmail, userName, amount, upiId }) {
+  async getColonyMatrixStatus(userId) {
+    if (canReachBackend() && userId) {
+      try {
+        const res = await fetch(`${API_BASE}/colony/matrix-status?userId=${encodeURIComponent(userId)}`)
+        if (res.ok) return await res.json()
+      } catch {}
+    }
+    return null
+  },
+
+  async getColonyTree(userId) {
+    if (canReachBackend() && userId) {
+      try {
+        const res = await fetch(`${API_BASE}/colony/tree?userId=${encodeURIComponent(userId)}`)
+        if (res.ok) return await res.json()
+      } catch {}
+    }
+    return null
+  },
+
+  async getPassbookTransactions(userId) {
+    if (canReachBackend() && userId) {
+      try {
+        const res = await fetch(`${API_BASE}/colony/transactions?userId=${encodeURIComponent(userId)}`)
+        if (res.ok) return await res.json()
+      } catch {}
+    }
+    return null
+  },
+
+  async requestPayoutOtp(userId, amount, upiId) {
+    if (canReachBackend() && userId) {
+      try {
+        const res = await fetch(`${API_BASE}/user/request-payout-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, amount, upiId })
+        })
+        if (res.ok) return await res.json()
+      } catch {}
+    }
+    const devOtp = String(Math.floor(100000 + Math.random() * 900000))
+    return {
+      success: true,
+      devOtp,
+      message: `Verification code dispatched for payout of ₹${amount} to ${upiId}.`
+    }
+  },
+
+  async submitCashbackPostback(postbackData) {
+    if (canReachBackend()) {
+      try {
+        const res = await fetch(`${API_BASE}/cashback/postback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(postbackData)
+        })
+        if (res.ok) return await res.json()
+      } catch {}
+    }
+    return { success: true, message: 'Postback recorded.' }
+  },
+
+  async requestWithdrawal({ userId, userEmail, userName, amount, upiId, otpCode }) {
     if (canReachBackend()) {
       try {
         const res = await fetch(`${API_BASE}/user/withdraw`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, email: userEmail, name: userName, amount, upiId })
+          body: JSON.stringify({ userId, email: userEmail, name: userName, amount, upiId, otpCode })
         })
         if (res.ok) return await res.json()
-      } catch {
-        // Fallback
+        const err = await res.json().catch(() => ({}))
+        if (err.message) throw new Error(err.message)
+      } catch (err) {
+        if (!isNetworkError(err)) throw err
       }
     }
 
@@ -523,6 +612,110 @@ export const apiService = {
       return { success: true, isActive: user.isActive }
     }
     throw new Error('User not found')
+  },
+
+  async updateUserRole(userId, newRoleOrType) {
+    let uType = 3
+    let roleStr = 'member'
+    if (newRoleOrType === 0 || newRoleOrType === '0' || String(newRoleOrType).toLowerCase() === 'superadmin') {
+      uType = 0; roleStr = 'superadmin'
+    } else if (newRoleOrType === 1 || newRoleOrType === '1' || String(newRoleOrType).toLowerCase() === 'admin') {
+      uType = 1; roleStr = 'admin'
+    } else if (newRoleOrType === 2 || newRoleOrType === '2' || String(newRoleOrType).toLowerCase() === 'manager') {
+      uType = 2; roleStr = 'manager'
+    } else {
+      uType = 3; roleStr = 'member'
+    }
+
+    if (canReachBackend()) {
+      try {
+        const res = await fetch(`${API_BASE}/admin/members/${userId}/role`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: String(uType) })
+        })
+        if (res.ok) return await res.json()
+      } catch {
+        // Fallback
+      }
+    }
+
+    const users = getStore('users', INITIAL_USERS)
+    const user = users.find((u) => u.id === userId)
+    if (user) {
+      user.userType = uType
+      user.role = roleStr
+      setStore('users', users)
+      return { success: true, userType: uType, role: roleStr }
+    }
+    throw new Error('User not found')
+  },
+
+  async updateUserPermissions(userId, permissions) {
+    const users = getStore('users', INITIAL_USERS)
+    const user = users.find((u) => u.id === userId)
+    if (user) {
+      user.customPermissions = permissions
+      setStore('users', users)
+      return { success: true, permissions }
+    }
+    throw new Error('User not found')
+  },
+
+  getAccessControlSettings() {
+    const defaultSettings = {
+      globalLockdowns: {
+        colony: false,
+        cashback: false,
+        vault: false,
+        registrations: false
+      },
+      // Configurable UserType Access Matrix (IDs 0, 1, 2, 3 as in MIPS)
+      userTypeMatrix: {
+        0: ['colony', 'cashback', 'vault', 'admin_payouts', 'admin_members', 'admin_merchants', 'admin_economics', 'admin_access'], // UserType = 0 (Master Admin)
+        1: ['colony', 'cashback', 'vault', 'admin_payouts', 'admin_members', 'admin_merchants', 'admin_economics'], // UserType = 1 (Admin)
+        2: ['colony', 'cashback', 'admin_payouts', 'admin_members'], // UserType = 2 (Manager)
+        3: ['colony', 'cashback', 'vault'] // UserType = 3 (Member)
+      }
+    }
+    const current = getStore('access_control_settings', defaultSettings)
+    // Backward-compat migration if old key exists
+    if (!current.userTypeMatrix && current.roleDefaults) {
+      current.userTypeMatrix = {
+        0: current.roleDefaults.superadmin || defaultSettings.userTypeMatrix[0],
+        1: current.roleDefaults.admin || defaultSettings.userTypeMatrix[1],
+        2: current.roleDefaults.manager || defaultSettings.userTypeMatrix[2],
+        3: current.roleDefaults.member || defaultSettings.userTypeMatrix[3]
+      }
+    }
+    return current
+  },
+
+  updateAccessControlSettings(newSettings) {
+    setStore('access_control_settings', newSettings)
+    return { success: true, settings: newSettings }
+  },
+
+  canAccessModule(user, moduleKey) {
+    if (!user) return false
+    const uType = Number(user.userType ?? (user.role === 'superadmin' ? 0 : user.role === 'admin' ? 1 : user.role === 'manager' ? 2 : 3))
+
+    // userType = 0 is Master Administrator: root access to all modules
+    if (uType === 0) {
+      return true
+    }
+
+    const settings = this.getAccessControlSettings()
+    if (settings.globalLockdowns?.[moduleKey]) return false
+
+    // Check user-level custom permission overrides first
+    if (Array.isArray(user.customPermissions)) {
+      return user.customPermissions.includes(moduleKey)
+    }
+
+    // Check by specific integer userType ID (0, 1, 2, 3) in the matrix table
+    const allowed = settings.userTypeMatrix?.[uType] || settings.userTypeMatrix?.[String(uType)] || []
+    return allowed.includes(moduleKey)
   },
 
   async getAdminWithdrawals() {
