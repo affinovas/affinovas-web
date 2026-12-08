@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Tokens;
 using Affinovas.Application.Common.Interfaces;
@@ -12,123 +13,170 @@ namespace Affinovas.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class AuthController : ControllerBase
+public class AuthController : ApiControllerBase
 {
     private readonly IConfiguration _configuration;
     private readonly IUserRepository _userRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IColonyMatrixService _colonyMatrixService;
+    private readonly ISystemCapabilitiesService _capabilities;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Code, DateTime ExpiresAt)> OtpCache = new();
 
     public AuthController(
         IConfiguration configuration,
         IUserRepository userRepository,
         IPasswordHasher passwordHasher,
-        IColonyMatrixService colonyMatrixService)
+        IColonyMatrixService colonyMatrixService,
+        ISystemCapabilitiesService capabilities)
     {
         _configuration = configuration;
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
         _colonyMatrixService = colonyMatrixService;
+        _capabilities = capabilities;
     }
 
+    [AllowAnonymous]
+    [HttpGet("capabilities")]
+    public async Task<IActionResult> GetCapabilities()
+    {
+        var settings = await _userRepository.GetColonySettingsAsync();
+        var caps = _capabilities.GetCapabilities();
+
+        return Ok(new
+        {
+            registrationsOpen = settings.RegistrationsOpen,
+            requireReferralCode = settings.RequireReferralCode,
+            minimumWithdrawalInr = settings.MinimumWithdrawalInr,
+            directBonusGrains = settings.DirectBonusGrains,
+            entryFeeGrains = settings.EntryFeeGrains,
+            levelExpansionMultiplier = settings.LevelExpansionMultiplier,
+            maxLevelsPerBranch = settings.MaxLevelsPerBranch,
+            grainToInrRatio = settings.GrainToInrRatio,
+            cashbackToGrainMultiplier = settings.CashbackToGrainMultiplier,
+            smsDeliveryConfigured = caps.SmsDeliveryConfigured,
+            payoutConfirmationConfigured = caps.PayoutConfirmationConfigured,
+            missingSmsConfig = caps.MissingSmsConfig,
+            missingPayoutConfig = caps.MissingPayoutConfig
+        });
+    }
+
+    [AllowAnonymous]
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginDto request)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         {
-            return BadRequest(new { message = "Email/Phone and password are required." });
+            return BadRequest(new { message = "Mobile number or email and password are required." });
         }
 
         var input = request.Email.Trim();
-        var digitsOnly = new string(input.Where(char.IsDigit).ToArray());
-        if (digitsOnly.Length > 10 && digitsOnly.StartsWith("91"))
-        {
-            digitsOnly = digitsOnly.Substring(2);
-        }
+        var digitsOnly = NormalizePhoneDigits(input);
 
         User? user = null;
-        if (digitsOnly.Length == 10)
+        if (digitsOnly.Length == 10 && input.All(c => char.IsDigit(c) || c == '+' || c == ' ' || c == '-'))
         {
             user = await _userRepository.GetByPhoneAsync(digitsOnly);
         }
 
-        if (user == null)
-        {
-            user = await _userRepository.GetByEmailAsync(input);
-        }
+        user ??= await _userRepository.GetByEmailAsync(input);
+        user ??= await _userRepository.GetByReferralCodeAsync(input);
 
-        if (user == null)
+        if (user == null || !_passwordHasher.VerifyPassword(request.Password, user.PasswordHash))
         {
-            return Unauthorized(new { message = "Invalid email, phone number, or password." });
-        }
-
-        // Verify password using BCrypt
-        var isValid = _passwordHasher.VerifyPassword(request.Password, user.PasswordHash);
-        if (!isValid)
-        {
-            return Unauthorized(new { message = "Invalid email, phone number, or password." });
+            return Unauthorized(new { message = "Invalid mobile number, email, or password." });
         }
 
         if (!user.IsActive)
         {
-            return BadRequest(new { message = "Your colony account is currently suspended. Contact support." });
+            return BadRequest(new { message = "Your account is currently suspended. Contact support." });
         }
 
+        var pendingCashback = await _userRepository.GetPendingCashbackTotalAsync(user.Id);
         var token = GenerateJwtToken(user);
+
         return Ok(new
         {
             token,
-            user = new
-            {
-                user.Id,
-                user.Email,
-                Name = $"{user.FirstName} {user.LastName}".Trim(),
-                UserType = (int)user.Role,
-                Role = user.Role.ToString().ToLower(),
-                user.ReferralCode,
-                user.GrainsBalance,
-                user.CashbackBalance,
-                user.UpiId,
-                user.DirectAntsCount,
-                user.ActiveBranchDepth
-            }
+            user = MapUserResponse(user, pendingCashback)
         });
     }
 
+    [AllowAnonymous]
     [HttpPost("register")]
     public async Task<IActionResult> Register([FromBody] RegisterDto request)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+        var settings = await _userRepository.GetColonySettingsAsync();
+        if (!settings.RegistrationsOpen)
         {
-            return BadRequest(new { message = "Email and password are required." });
+            return StatusCode(403, new { message = "New registrations are currently paused by administrator." });
         }
 
-        if (await _userRepository.EmailExistsAsync(request.Email))
+        var cleanPhone = NormalizePhoneDigits(request.PhoneNumber ?? string.Empty);
+        var emailInput = request.Email?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(emailInput) && cleanPhone.Length != 10)
         {
-            return BadRequest(new { message = "An ant with this email is already registered." });
+            return BadRequest(new { message = "Please enter a valid 10-digit mobile number or email address." });
         }
 
-        var cleanName = (request.FirstName ?? "Ant").Trim();
-        var safePrefix = new string(cleanName.ToUpper().Where(char.IsLetter).Take(5).ToArray());
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Trim().Length < 6)
+        {
+            return BadRequest(new { message = "Password must be at least 6 characters." });
+        }
+
+        if (cleanPhone.Length == 10 && await _userRepository.PhoneExistsAsync(cleanPhone))
+        {
+            return BadRequest(new { message = "An account with this mobile number already exists." });
+        }
+
+        var effectiveEmail = !string.IsNullOrWhiteSpace(emailInput)
+            ? emailInput
+            : $"{cleanPhone}@member.affinovas.online";
+
+        if (await _userRepository.EmailExistsAsync(effectiveEmail))
+        {
+            return BadRequest(new { message = "An account with this email or mobile number is already registered." });
+        }
+
+        var referralTrimmed = request.ReferralCode?.Trim().ToUpperInvariant();
+        if (settings.RequireReferralCode && string.IsNullOrWhiteSpace(referralTrimmed))
+        {
+            return BadRequest(new { message = "A referral code is required by current registration rules." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(referralTrimmed))
+        {
+            var sponsor = await _userRepository.GetByReferralCodeAsync(referralTrimmed);
+            if (sponsor == null)
+            {
+                return BadRequest(new { message = $"Referral code '{referralTrimmed}' was not found." });
+            }
+        }
+
+        var cleanName = string.IsNullOrWhiteSpace(request.FirstName)
+            ? (cleanPhone.Length == 10 ? $"Member_{cleanPhone[^4..]}" : "Member")
+            : request.FirstName.Trim();
+
+        var safePrefix = new string(cleanName.ToUpperInvariant().Where(char.IsLetter).Take(5).ToArray());
         if (string.IsNullOrEmpty(safePrefix)) safePrefix = "ANT";
         var refCode = $"AFF-{safePrefix}{Random.Shared.Next(100, 999)}";
-
-        // Securely hash password with BCrypt
-        var passwordHash = _passwordHasher.HashPassword(request.Password);
 
         var newUser = new User
         {
             Id = Guid.NewGuid(),
-            Email = request.Email.Trim(),
-            PasswordHash = passwordHash,
+            Email = effectiveEmail,
+            PhoneNumber = cleanPhone,
+            PasswordHash = _passwordHasher.HashPassword(request.Password.Trim()),
             FirstName = cleanName,
             LastName = request.LastName?.Trim() ?? string.Empty,
             Role = UserRole.Member,
             ReferralCode = refCode,
-            ReferredBy = request.ReferralCode,
-            GrainsBalance = 50, // Welcome gift grains
-            CashbackBalance = 0,
-            UpiId = request.UpiId ?? $"{cleanName.ToLower()}@upi",
+            ReferredBy = string.IsNullOrWhiteSpace(referralTrimmed) ? null : referralTrimmed,
+            GrainsBalance = 0,
+            CashbackBalance = 0m,
+            UpiId = string.IsNullOrWhiteSpace(request.UpiId) ? null : request.UpiId.Trim(),
             DirectAntsCount = 0,
             ActiveBranchDepth = 1,
             IsActive = true,
@@ -137,109 +185,128 @@ public class AuthController : ControllerBase
 
         await _userRepository.CreateAsync(newUser);
 
-        // Automate Matrix Downline Linking, Direct Sponsor Bonus (+20 Grains), and Milestone Triggers
-        if (!string.IsNullOrWhiteSpace(request.ReferralCode))
+        if (!string.IsNullOrWhiteSpace(newUser.ReferredBy))
         {
-            await _colonyMatrixService.ProcessNewReferralAsync(newUser, request.ReferralCode);
+            await _colonyMatrixService.ProcessNewReferralAsync(newUser, newUser.ReferredBy);
         }
 
         var token = GenerateJwtToken(newUser);
         return Ok(new
         {
             token,
-            user = new
-            {
-                newUser.Id,
-                newUser.Email,
-                Name = $"{newUser.FirstName} {newUser.LastName}".Trim(),
-                UserType = (int)newUser.Role,
-                Role = newUser.Role.ToString().ToLower(),
-                newUser.ReferralCode,
-                newUser.GrainsBalance,
-                newUser.CashbackBalance,
-                newUser.UpiId,
-                newUser.DirectAntsCount,
-                newUser.ActiveBranchDepth
-            }
+            user = MapUserResponse(newUser, 0m)
         });
     }
 
-    // Static in-memory OTP cache for instantaneous high-speed verification
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Code, DateTime ExpiresAt)> OtpCache = new();
-
+    [AllowAnonymous]
     [HttpPost("send-otp")]
     public async Task<IActionResult> SendOtp([FromBody] SendOtpDto request)
     {
+        var caps = _capabilities.GetCapabilities();
+        if (!caps.SmsDeliveryConfigured)
+        {
+            return StatusCode(503, new
+            {
+                code = "SMS_NOT_CONFIGURED",
+                smsDeliveryConfigured = false,
+                missingConfig = caps.MissingSmsConfig,
+                message = "Live SMS delivery is disabled because no SMS gateway is configured. Configure SmsGateway settings or use password sign-in."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.PhoneNumber))
         {
             return BadRequest(new { message = "Phone number is required." });
         }
 
-        // Normalize Indian phone numbers: remove spaces, dashes, +91
-        var digitsOnly = new string(request.PhoneNumber.Where(char.IsDigit).ToArray());
-        if (digitsOnly.Length > 10 && digitsOnly.StartsWith("91"))
-        {
-            digitsOnly = digitsOnly.Substring(2);
-        }
+        var digitsOnly = NormalizePhoneDigits(request.PhoneNumber);
         if (digitsOnly.Length != 10)
         {
             return BadRequest(new { message = "Please enter a valid 10-digit mobile number." });
         }
 
-        // Generate 6-digit OTP
+        var existingUser = await _userRepository.GetByPhoneAsync(digitsOnly);
+        var settings = await _userRepository.GetColonySettingsAsync();
+        if (existingUser == null && !settings.RegistrationsOpen)
+        {
+            return StatusCode(403, new { message = "New registrations are currently paused by administrator." });
+        }
+
         var otp = Random.Shared.Next(100000, 999999).ToString();
         var expiresAt = DateTime.UtcNow.AddMinutes(10);
         OtpCache[digitsOnly] = (otp, expiresAt);
 
-        // Check if user already exists
-        var existingUser = await _userRepository.GetByPhoneAsync(digitsOnly);
-        var isNewUser = existingUser == null;
-
-        // In development / demo environment, return OTP in response so users can sign in immediately
-        // In production, plug Fast2SMS / Twilio / MSG91 API here
+        // Live API responses never return OTP codes
         return Ok(new
         {
-            message = $"OTP sent successfully to +91 {digitsOnly}.",
-            phoneNumber = digitsOnly,
-            isNewUser,
-            devOtp = otp // Dev verification pass
+            success = true,
+            message = $"Verification code sent to +91 {MaskPhone(digitsOnly)}.",
+            maskedPhone = $"+91 {MaskPhone(digitsOnly)}",
+            isNewUser = existingUser == null,
+            requireReferralCode = settings.RequireReferralCode
         });
     }
 
+    [AllowAnonymous]
     [HttpPost("verify-otp")]
     public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpDto request)
     {
+        var caps = _capabilities.GetCapabilities();
+        if (!caps.SmsDeliveryConfigured)
+        {
+            return StatusCode(503, new
+            {
+                code = "SMS_NOT_CONFIGURED",
+                smsDeliveryConfigured = false,
+                missingConfig = caps.MissingSmsConfig,
+                message = "Live SMS verification is disabled because no SMS gateway is configured."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.PhoneNumber) || string.IsNullOrWhiteSpace(request.OtpCode))
         {
-            return BadRequest(new { message = "Phone number and OTP code are required." });
+            return BadRequest(new { message = "Phone number and 6-digit code are required." });
         }
 
-        var digitsOnly = new string(request.PhoneNumber.Where(char.IsDigit).ToArray());
-        if (digitsOnly.Length > 10 && digitsOnly.StartsWith("91"))
-        {
-            digitsOnly = digitsOnly.Substring(2);
-        }
-
+        var digitsOnly = NormalizePhoneDigits(request.PhoneNumber);
         if (!OtpCache.TryGetValue(digitsOnly, out var cachedOtp) || cachedOtp.ExpiresAt < DateTime.UtcNow)
         {
-            return BadRequest(new { message = "Invalid or expired OTP. Please request a new code." });
+            return BadRequest(new { message = "Verification code is invalid or expired. Please request a new code." });
         }
 
         if (cachedOtp.Code != request.OtpCode.Trim())
         {
-            return BadRequest(new { message = "Incorrect OTP code. Please check and try again." });
+            return BadRequest(new { message = "Incorrect verification code. Please check and try again." });
         }
 
-        // OTP verified successfully; consume it
         OtpCache.TryRemove(digitsOnly, out _);
 
-        // Find or create user
         var user = await _userRepository.GetByPhoneAsync(digitsOnly);
         if (user == null)
         {
-            // Register new ant member with real initial empty state
-            var cleanName = (request.AntName ?? "Ant Member").Trim();
-            var safePrefix = new string(cleanName.ToUpper().Where(char.IsLetter).Take(4).ToArray());
+            var settings = await _userRepository.GetColonySettingsAsync();
+            if (!settings.RegistrationsOpen)
+            {
+                return StatusCode(403, new { message = "New registrations are currently paused by administrator." });
+            }
+
+            var refTrimmed = request.ReferralCode?.Trim().ToUpperInvariant();
+            if (settings.RequireReferralCode && string.IsNullOrWhiteSpace(refTrimmed))
+            {
+                return BadRequest(new { message = "A referral code is required to complete signup." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(refTrimmed))
+            {
+                var sponsor = await _userRepository.GetByReferralCodeAsync(refTrimmed);
+                if (sponsor == null)
+                {
+                    return BadRequest(new { message = $"Referral code '{refTrimmed}' was not found." });
+                }
+            }
+
+            var cleanName = string.IsNullOrWhiteSpace(request.AntName) ? $"Member_{digitsOnly[^4..]}" : request.AntName.Trim();
+            var safePrefix = new string(cleanName.ToUpperInvariant().Where(char.IsLetter).Take(4).ToArray());
             if (string.IsNullOrEmpty(safePrefix)) safePrefix = "ANT";
             var refCode = $"AFF-{safePrefix}{Random.Shared.Next(100, 999)}";
 
@@ -247,15 +314,15 @@ public class AuthController : ControllerBase
             {
                 Id = Guid.NewGuid(),
                 PhoneNumber = digitsOnly,
-                Email = $"{digitsOnly}@affinovas.online",
+                Email = $"{digitsOnly}@member.affinovas.online",
                 PasswordHash = _passwordHasher.HashPassword(string.IsNullOrWhiteSpace(request.Password) ? Guid.NewGuid().ToString("N") : request.Password.Trim()),
                 FirstName = cleanName,
                 LastName = string.Empty,
                 Role = UserRole.Member,
                 IsActive = true,
                 ReferralCode = refCode,
-                ReferredBy = string.IsNullOrWhiteSpace(request.ReferralCode) ? null : request.ReferralCode.Trim().ToUpper(),
-                GrainsBalance = 0, // Real authentic 0 initial balance
+                ReferredBy = string.IsNullOrWhiteSpace(refTrimmed) ? null : refTrimmed,
+                GrainsBalance = 0,
                 CashbackBalance = 0m,
                 DirectAntsCount = 0,
                 ActiveBranchDepth = 1,
@@ -264,60 +331,78 @@ public class AuthController : ControllerBase
 
             await _userRepository.CreateAsync(user);
 
-            // Automate Matrix Downline Linking, Direct Sponsor Bonus (+20 Grains), and Milestone Triggers
-            if (!string.IsNullOrWhiteSpace(request.ReferralCode))
+            if (!string.IsNullOrWhiteSpace(user.ReferredBy))
             {
-                await _colonyMatrixService.ProcessNewReferralAsync(user, request.ReferralCode);
+                await _colonyMatrixService.ProcessNewReferralAsync(user, user.ReferredBy);
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(request.Password))
+        {
+            user.PasswordHash = _passwordHasher.HashPassword(request.Password.Trim());
+            await _userRepository.UpdateAsync(user);
         }
 
         if (!user.IsActive)
         {
-            return BadRequest(new { message = "Your colony account is currently suspended. Contact support." });
+            return BadRequest(new { message = "Your account is currently suspended. Contact support." });
         }
 
+        var pendingCashback = await _userRepository.GetPendingCashbackTotalAsync(user.Id);
         var token = GenerateJwtToken(user);
         return Ok(new
         {
             token,
-            user = new
-            {
-                user.Id,
-                user.Email,
-                user.PhoneNumber,
-                Name = $"{user.FirstName} {user.LastName}".Trim(),
-                UserType = (int)user.Role,
-                Role = user.Role.ToString().ToLower(),
-                user.ReferralCode,
-                user.GrainsBalance,
-                user.CashbackBalance,
-                user.UpiId,
-                user.DirectAntsCount,
-                user.ActiveBranchDepth
-            }
+            user = MapUserResponse(user, pendingCashback)
         });
     }
 
-    [HttpGet("users")]
-    public async Task<IActionResult> GetInternalUsers()
+    [Authorize]
+    [HttpGet("me")]
+    public async Task<IActionResult> GetMe()
     {
-        var users = await _userRepository.GetAllAsync();
-        return Ok(users.Select(u => new
+        var userId = GetCurrentUserId();
+        if (userId == Guid.Empty) return Unauthorized();
+
+        var user = await _userRepository.GetByIdAsync(userId);
+        if (user == null || !user.IsActive) return Unauthorized();
+
+        var pendingCashback = await _userRepository.GetPendingCashbackTotalAsync(user.Id);
+        return Ok(MapUserResponse(user, pendingCashback));
+    }
+
+    private static object MapUserResponse(User user, decimal pendingCashback) => new
+    {
+        user.Id,
+        user.Email,
+        user.PhoneNumber,
+        Name = $"{user.FirstName} {user.LastName}".Trim(),
+        UserType = (int)user.Role,
+        Role = user.Role.ToString().ToLowerInvariant(),
+        user.ReferralCode,
+        user.ReferredBy,
+        user.GrainsBalance,
+        user.CashbackBalance,
+        PendingCashbackBalance = pendingCashback,
+        user.UpiId,
+        user.DirectAntsCount,
+        user.ActiveBranchDepth,
+        user.CreatedAtUtc
+    };
+
+    private static string NormalizePhoneDigits(string input)
+    {
+        var digits = new string((input ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (digits.Length > 10 && digits.StartsWith("91"))
         {
-            u.Id,
-            u.Email,
-            Name = $"{u.FirstName} {u.LastName}".Trim(),
-            UserType = (int)u.Role,
-            Role = u.Role.ToString().ToLower(),
-            u.ReferralCode,
-            u.GrainsBalance,
-            u.CashbackBalance,
-            u.UpiId,
-            u.DirectAntsCount,
-            u.ActiveBranchDepth,
-            u.IsActive,
-            u.CreatedAtUtc
-        }));
+            digits = digits[2..];
+        }
+        return digits;
+    }
+
+    private static string MaskPhone(string digits10)
+    {
+        if (digits10.Length < 4) return digits10;
+        return $"******{digits10[^4..]}";
     }
 
     private string GenerateJwtToken(User user)
@@ -329,6 +414,7 @@ public class AuthController : ControllerBase
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
             new Claim(ClaimTypes.Role, user.Role.ToString()),
             new Claim("name", $"{user.FirstName} {user.LastName}".Trim()),
@@ -348,7 +434,6 @@ public class AuthController : ControllerBase
 }
 
 public record LoginDto(string Email, string Password);
-public record RegisterDto(string Email, string Password, string FirstName, string? LastName, string? ReferralCode, string? UpiId);
+public record RegisterDto(string? Email, string Password, string? FirstName, string? LastName, string? PhoneNumber, string? ReferralCode, string? UpiId);
 public record SendOtpDto(string PhoneNumber);
 public record VerifyOtpDto(string PhoneNumber, string OtpCode, string? AntName, string? ReferralCode, string? Password);
-

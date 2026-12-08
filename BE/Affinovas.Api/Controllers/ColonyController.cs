@@ -1,12 +1,13 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Affinovas.Application.Common.Interfaces;
-using Affinovas.Domain.Entities;
 
 namespace Affinovas.Api.Controllers;
 
+[Authorize]
 [ApiController]
 [Route("api/[controller]")]
-public class ColonyController : ControllerBase
+public class ColonyController : ApiControllerBase
 {
     private readonly IColonyMatrixService _colonyMatrixService;
     private readonly IUserRepository _userRepository;
@@ -20,48 +21,65 @@ public class ColonyController : ControllerBase
     }
 
     [HttpGet("matrix-status")]
-    public async Task<IActionResult> GetMatrixStatus([FromQuery] Guid userId)
+    public async Task<IActionResult> GetMatrixStatus([FromQuery] Guid? userId)
     {
-        if (userId == Guid.Empty)
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty) return Unauthorized();
+
+        var targetId = userId.HasValue && userId.Value != Guid.Empty ? userId.Value : currentUserId;
+        if (targetId != currentUserId && !IsOperatorRole())
         {
-            return BadRequest(new { message = "Valid UserId is required." });
+            return Forbid();
         }
 
-        var status = await _colonyMatrixService.GetMatrixStatusAsync(userId);
+        var status = await _colonyMatrixService.GetMatrixStatusAsync(targetId);
         return Ok(status);
     }
 
     [HttpGet("tree")]
-    public async Task<IActionResult> GetDownlineTree([FromQuery] Guid userId)
+    public async Task<IActionResult> GetDownlineTree([FromQuery] Guid? userId)
     {
-        if (userId == Guid.Empty)
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty) return Unauthorized();
+
+        var targetId = userId.HasValue && userId.Value != Guid.Empty ? userId.Value : currentUserId;
+        if (targetId != currentUserId && !IsOperatorRole())
         {
-            return BadRequest(new { message = "Valid UserId is required." });
+            return Forbid();
         }
 
-        var tree = await _colonyMatrixService.GetDownlineTreeAsync(userId);
+        var tree = await _colonyMatrixService.GetDownlineTreeAsync(targetId);
         return Ok(tree);
     }
 
     [HttpGet("transactions")]
-    public async Task<IActionResult> GetTransactions([FromQuery] Guid userId)
+    public async Task<IActionResult> GetTransactions([FromQuery] Guid? userId)
     {
-        if (userId == Guid.Empty)
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty) return Unauthorized();
+
+        var targetId = userId.HasValue && userId.Value != Guid.Empty ? userId.Value : currentUserId;
+        if (targetId != currentUserId && !IsOperatorRole())
         {
-            return BadRequest(new { message = "Valid UserId is required." });
+            return Forbid();
         }
 
-        var txs = await _userRepository.GetTransactionsAsync(userId);
+        var txs = await _userRepository.GetTransactionsAsync(targetId);
         return Ok(txs.Select(t => new
         {
             t.Id,
             Date = t.CreatedAtUtc.ToString("dd MMM yyyy, hh:mm tt"),
+            CreatedAtUtc = t.CreatedAtUtc,
             Desc = t.Description,
             Cat = t.Category,
-            Amount = t.IsGrains ? $"{(t.IsNegative ? "-" : "+")}{t.Amount:N0} Grains 🌾" : $"{(t.IsNegative ? "-" : "+")}₹{t.Amount:N2}",
+            RawAmount = t.Amount,
+            Amount = t.IsGrains
+                ? $"{(t.IsNegative ? "-" : "+")}{t.Amount:N0} Grains"
+                : $"{(t.IsNegative ? "-" : "+")}₹{t.Amount:N2}",
             t.IsGrains,
             t.IsNegative,
-            t.Status
+            t.Status,
+            t.ReferenceKey
         }));
     }
 }

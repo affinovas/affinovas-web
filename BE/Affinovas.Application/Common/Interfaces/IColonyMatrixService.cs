@@ -14,7 +14,10 @@ public record ColonyMatrixStatusDto(
     int ActiveBranchDepth,
     long TotalHarvestedGrains,
     decimal CashbackBalance,
+    decimal PendingCashbackBalance,
     bool Level1BaseCompleted,
+    long CreditedDirectGrains,
+    long CreditedMilestoneGrains,
     List<MatrixTierStatusDto> Tiers,
     List<ColonyBaseSlotDto> BaseSlots
 );
@@ -25,7 +28,8 @@ public record MatrixTierStatusDto(
     string Multiplier,
     int MilestoneBonus,
     int CurrentAnts,
-    bool IsUnlocked
+    bool IsUnlocked,
+    bool IsCredited
 );
 
 public record ColonyBaseSlotDto(

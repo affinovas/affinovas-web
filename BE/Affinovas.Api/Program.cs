@@ -106,7 +106,10 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-app.UseHttpsRedirection();
+if ((Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? string.Empty).Contains("https://", StringComparison.OrdinalIgnoreCase))
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseCors("AllowAll");
 

@@ -1,0 +1,160 @@
+export const ADMIN_CONFIG_I18N = {
+  en: {
+    tabWithdrawals: 'Pending & Payout Queue',
+    tabMembers: 'Members',
+    tabMerchants: 'Merchants',
+    tabConfig: 'Configuration',
+
+    pageTitle: 'System Configuration',
+    pageSubtitle: 'Changes save to the server database and take effect immediately across signup, referrals, wallet withdrawals, and conversions.',
+    loadingTitle: 'Loading saved configuration...',
+
+    stateUnsaved: 'Unsaved changes',
+    stateSynced: 'Synced with server',
+    stateSaving: 'Saving changes...',
+    stateSavedTitle: 'Configuration saved',
+    stateSaveFailedTitle: 'Save failed — your unsaved edits were kept below',
+    discardBtn: 'Discard changes',
+    saveBtn: 'Save Configuration',
+    savingBtn: 'Saving...',
+
+    groupRegistration: 'Registration',
+    groupRegistrationSub: 'Control who can create new member accounts and referral entry rules.',
+    regOpenLabel: 'New member registrations',
+    regOpenUnit: 'Toggle',
+    regOpenDesc: 'When Closed, new signups are blocked across the form and API. Existing members can still sign in.',
+    regOpenBtn: 'Open',
+    regClosedBtn: 'Closed',
+
+    refReqLabel: 'Referral code requirement',
+    refReqUnit: 'Toggle',
+    refReqDesc: 'When Required, signups must include a valid referral code. Invite link (?ref=...) codes stay prefilled.',
+    refOptBtn: 'Optional',
+    refReqBtn: 'Required',
+
+    groupReferrals: 'Referral Rewards',
+    groupReferralsSub: 'Direct bonus credited once to the sponsor when a referred member completes signup.',
+    directBonusLabel: 'Direct referral bonus',
+    directBonusUnit: 'Grains',
+    directBonusDesc: 'Whole number 0–10,000. Setting 0 disables direct referral Grain bonuses while still tracking referrals.',
+
+    groupWallet: 'Wallet & Withdrawals',
+    groupWalletSub: 'Limits enforced on the member Wallet screen and withdrawal submission API.',
+    minWithdrawLabel: 'Minimum withdrawal amount',
+    minWithdrawUnit: '₹ INR',
+    minWithdrawDesc: 'Range ₹1.00–₹100,000.00 (up to 2 decimal places). Requests below this threshold are rejected.',
+
+    groupConversion: 'Conversion',
+    groupConversionSub: 'Rate used when members convert withdrawable Cashback INR into Colony Grains.',
+    multiplierLabel: 'Cashback-to-Grains multiplier',
+    multiplierUnit: '× Multiplier',
+    multiplierDesc: 'Range 0.10×–10.00× (up to 2 decimals). Preview: ₹100 cashback converts to {grains} Grains.',
+
+    groupIntegrations: 'Gateway & Live Service Status (Read-Only)',
+    groupIntegrationsSub: 'Configured exclusively via server environment/appsettings. Credentials are never exposed to the browser.',
+    smsStatusLabel: 'Live SMS OTP delivery',
+    payoutStatusLabel: 'Live payout transfer confirmation ("Paid")',
+    statusConfigured: 'Configured',
+    statusDisabled: 'Disabled — Not Configured',
+    missingKeysPrefix: 'Required server keys:',
+
+    groupArchitecture: 'Fixed Colony Architecture (Read-Only)',
+    groupArchitectureSub: 'These reference constants do not change active fee or tier logic.',
+    archEntryFeeLabel: 'Entry fee reference',
+    archEntryFeeVal: '{val} Grains (no signup deduction active)',
+    archMatrixLabel: 'Matrix multiplier & max levels',
+    archMatrixVal: '{mult}× multiplier • {levels} levels (fixed tiers)',
+    archRatioLabel: 'Grain display valuation',
+    archRatioVal: '1 Grain = ₹{ratio} reference value (no INR cashout)',
+
+    errMinWithdrawalRange: 'Minimum withdrawal must be between ₹1 and ₹100,000.',
+    errMinWithdrawalPrecision: 'Minimum withdrawal supports at most 2 decimal places.',
+    errDirectBonusWhole: 'Direct referral bonus must be a whole number of Grains.',
+    errDirectBonusRange: 'Direct referral bonus must be between 0 and 10,000 Grains.',
+    errMultiplierRange: 'Multiplier must be between 0.1× and 10.0×.',
+    errMultiplierPrecision: 'Multiplier supports at most 2 decimal places.',
+    errFixValidation: 'Please fix the highlighted validation errors before saving.',
+    savedValuesSummary: 'Saved on server: Min withdrawal ₹{min} • Direct bonus {bonus} Grains • Multiplier {mult}× • Registrations {reg} • Referral code {ref}'
+  },
+  ta: {
+    tabWithdrawals: 'நிலுவை & பேஅவுட் வரிசை',
+    tabMembers: 'உறுப்பினர்கள்',
+    tabMerchants: 'கடைகள்',
+    tabConfig: 'அமைப்புகள்',
+
+    pageTitle: 'கணினி அமைப்புகள் (Configuration)',
+    pageSubtitle: 'மாற்றங்கள் சேவையக தரவுத்தளத்தில் சேமிக்கப்பட்டு பதிவு, பரிந்துரை, வாலட் மற்றும் மாற்றங்களில் உடனடியாக அமலாகும்.',
+    loadingTitle: 'சேமிக்கப்பட்ட அமைப்புகள் ஏற்றப்படுகின்றன...',
+
+    stateUnsaved: 'சேமிக்கப்படாத மாற்றங்கள்',
+    stateSynced: 'சேவையகத்துடன் ஒத்திசைக்கப்பட்டது',
+    stateSaving: 'சேமிக்கிறது...',
+    stateSavedTitle: 'அமைப்புகள் சேமிக்கப்பட்டன',
+    stateSaveFailedTitle: 'சேமிப்பு தோல்வியடைந்தது — உங்கள் மாற்றங்கள் கீழே பாதுகாக்கப்பட்டுள்ளன',
+    discardBtn: 'மாற்றங்களை ரத்து செய்',
+    saveBtn: 'அமைப்புகளைச் சேமி',
+    savingBtn: 'சேமிக்கிறது...',
+
+    groupRegistration: 'உறுப்பினர் பதிவு',
+    groupRegistrationSub: 'புதிய கணக்குப் பதிவு மற்றும் பரிந்துரைக் குறியீடு விதிகளைக் கட்டுப்படுத்தவும்.',
+    regOpenLabel: 'புதிய உறுப்பினர் பதிவுகள்',
+    regOpenUnit: 'நிலை',
+    regOpenDesc: 'மூடப்பட்டால், புதிய பதிவுகள் படிவம் மற்றும் API-இல் தடுக்கப்படும். பழைய உறுப்பினர்கள் உள்நுழையலாம்.',
+    regOpenBtn: 'திறந்துள்ளது',
+    regClosedBtn: 'மூடப்பட்டுள்ளது',
+
+    refReqLabel: 'பரிந்துரை குறியீடு விதி',
+    refReqUnit: 'நிலை',
+    refReqDesc: 'கட்டாயம் எனில், பதிவில் சரியான பரிந்துரைக் குறியீடு தேவை. அழைப்பு இணைப்பு (?ref=...) தானாக நிரப்பப்படும்.',
+    refOptBtn: 'விருப்பத்திற்குரியது',
+    refReqBtn: 'கட்டாயம்',
+
+    groupReferrals: 'பரிந்துரை வெகுமதிகள்',
+    groupReferralsSub: 'பரிந்துரைக்கப்பட்ட உறுப்பினர் இணையும்போது அழைத்தவருக்கு ஒருமுறை வழங்கப்படும் போனஸ்.',
+    directBonusLabel: 'நேரடி பரிந்துரை போனஸ்',
+    directBonusUnit: 'தானியங்கள் (Grains)',
+    directBonusDesc: 'முழு எண் 0–10,000. 0 என அமைத்தால் நேரடிப் பரிந்துரை தானிய போனஸ் நிறுத்தப்படும்.',
+
+    groupWallet: 'வாலட் & பணம் எடுப்பு',
+    groupWalletSub: 'உறுப்பினர் வாலட் திரை மற்றும் API-இல் அமல்படுத்தப்படும் வரம்புகள்.',
+    minWithdrawLabel: 'குறைந்தபட்ச எடுப்புத் தொகை',
+    minWithdrawUnit: '₹ INR',
+    minWithdrawDesc: 'வரம்பு ₹1.00–₹100,000.00 (அதிகபட்சம் 2 தசம இலக்கங்கள்). இதற்குக் குறைவான கோரிக்கைகள் நிராகரிக்கப்படும்.',
+
+    groupConversion: 'நாணய மாற்றம்',
+    groupConversionSub: 'எடுக்கக்கூடிய கேஷ்பேக்கை காலனி தானியங்களாக மாற்றப் பயன்படும் பெருக்கி.',
+    multiplierLabel: 'கேஷ்பேக் → தானியப் பெருக்கி',
+    multiplierUnit: '× பெருக்கி',
+    multiplierDesc: 'வரம்பு 0.10×–10.00× (அதிகபட்சம் 2 தசமங்கள்). முன்னோட்டம்: ₹100 கேஷ்பேக் = {grains} தானியங்கள்.',
+
+    groupIntegrations: 'கேட்வே & நேரடி சேவை நிலை (படிக்க மட்டும்)',
+    groupIntegrationsSub: 'சேவையக சூழல் அமைப்புகளில் மட்டுமே உள்ளமைக்கப்படும். ரகசிய சாவிகள் உலாவியில் காட்டப்படாது.',
+    smsStatusLabel: 'நேரடி SMS OTP சேவை',
+    payoutStatusLabel: 'நேரடி பேஅவுட் உறுதிப்படுத்தல் ("Paid")',
+    statusConfigured: 'இணைக்கப்பட்டது',
+    statusDisabled: 'முடக்கப்பட்டுள்ளது — அமைக்கப்படவில்லை',
+    missingKeysPrefix: 'தேவையான சேவையக சாவிகள்:',
+
+    groupArchitecture: 'நிலையான காலனி கட்டமைப்பு (படிக்க மட்டும்)',
+    groupArchitectureSub: 'இந்த நிலையான மதிப்புகள் செயலில் உள்ள கட்டணம் அல்லது நிலைகளை மாற்றாது.',
+    archEntryFeeLabel: 'நுழைவுக் கட்டணக் குறிப்பு',
+    archEntryFeeVal: '{val} தானியங்கள் (பதிவுக் கட்டணக் கழிப்பு இல்லை)',
+    archMatrixLabel: 'மேட்ரிக்ஸ் பெருக்கி & அதிகபட்ச நிலைகள்',
+    archMatrixVal: '{mult}× பெருக்கி • {levels} நிலைகள் (நிலையானது)',
+    archRatioLabel: 'தானிய மதிப்புக் குறிப்பு',
+    archRatioVal: '1 தானியம் = ₹{ratio} குறிப்பு மதிப்பு (பணமாக மாற்ற முடியாது)',
+
+    errMinWithdrawalRange: 'குறைந்தபட்ச எடுப்புத் தொகை ₹1 முதல் ₹100,000 வரை இருக்க வேண்டும்.',
+    errMinWithdrawalPrecision: 'குறைந்தபட்ச எடுப்புத் தொகை அதிகபட்சம் 2 தசம இலக்கங்களை மட்டுமே ஏற்கும்.',
+    errDirectBonusWhole: 'நேரடிப் பரிந்துரை போனஸ் முழு எண்ணாக இருக்க வேண்டும்.',
+    errDirectBonusRange: 'நேரடிப் பரிந்துரை போனஸ் 0 முதல் 10,000 தானியங்கள் வரை இருக்க வேண்டும்.',
+    errMultiplierRange: 'பெருக்கி 0.1× முதல் 10.0× வரை இருக்க வேண்டும்.',
+    errMultiplierPrecision: 'பெருக்கி அதிகபட்சம் 2 தசம இலக்கங்களை மட்டுமே ஏற்கும்.',
+    errFixValidation: 'சேமிப்பதற்கு முன் சிவப்பு நிறப் பிழைகளைச் சரிசெய்யவும்.',
+    savedValuesSummary: 'சேவையகத்தில் சேமிக்கப்பட்டது: குறைந்தபட்ச எடுப்பு ₹{min} • நேரடி போனஸ் {bonus} தானியங்கள் • பெருக்கி {mult}× • பதிவுகள் {reg} • பரிந்துரை குறியீடு {ref}'
+  }
+}
+
+export function getAdminConfigText(lang) {
+  return ADMIN_CONFIG_I18N[lang === 'ta' ? 'ta' : 'en']
+}

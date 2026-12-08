@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddSingleton<SqliteDbInitializer>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IColonyMatrixService, ColonyMatrixService>();
+        services.AddSingleton<ISystemCapabilitiesService, SystemCapabilitiesService>();
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
 

@@ -10,5 +10,7 @@ public class ColonySettings : BaseEntity
     public int MaxLevelsPerBranch { get; set; } = 10;
     public decimal GrainToInrRatio { get; set; } = 1.0m;
     public decimal CashbackToGrainMultiplier { get; set; } = 1.5m;
+    public decimal MinimumWithdrawalInr { get; set; } = 50m;
     public bool RegistrationsOpen { get; set; } = true;
+    public bool RequireReferralCode { get; set; } = false;
 }
